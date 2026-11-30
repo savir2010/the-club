@@ -11,36 +11,16 @@ Where carts live:
   - Otherwise in memory, which only works when the website and the texting bridge are the same
     process (the local demo). Restarting clears it.
 """
-import json
-import logging
-import os
 import time
-import urllib.request
 from typing import Any
 
-import config  # noqa: F401  (loads .env files)
+import kv
 import shop
-
-log = logging.getLogger("nora.cart")
 
 MAX_EVENTS = 60
 KEY = "club:cart:"
 TTL_S = 60 * 60 * 24 * 14  # a cart nobody touches for two weeks is dropped
-
-REDIS_URL = (os.getenv("KV_REST_API_URL") or os.getenv("UPSTASH_REDIS_REST_URL") or "").rstrip("/")
-REDIS_TOKEN = os.getenv("KV_REST_API_TOKEN") or os.getenv("UPSTASH_REDIS_REST_TOKEN") or ""
-SHARED = bool(REDIS_URL and REDIS_TOKEN)
-
-_mem: dict[str, dict[str, Any]] = {}
-
-
-def _redis(*cmd: Any) -> Any:
-    req = urllib.request.Request(
-        REDIS_URL, data=json.dumps([str(c) for c in cmd]).encode(), method="POST",
-        headers={"Authorization": f"Bearer {REDIS_TOKEN}", "Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=8) as r:
-        return json.loads(r.read()).get("result")
+SHARED = kv.SHARED
 
 
 def _mid(mid: str | None) -> str:
@@ -48,26 +28,11 @@ def _mid(mid: str | None) -> str:
 
 
 def _load(mid: str | None) -> dict[str, Any]:
-    m = _mid(mid)
-    if SHARED:
-        try:
-            raw = _redis("GET", KEY + m)
-            if raw:
-                return json.loads(raw)
-        except Exception as e:
-            log.warning("cart store unreachable: %s", e)
-        return {"v": 0, "lines": [], "events": []}
-    return _mem.setdefault(m, {"v": 0, "lines": [], "events": []})
+    return kv.get(KEY + _mid(mid)) or {"v": 0, "lines": [], "events": []}
 
 
 def _save(mid: str | None, state: dict[str, Any]) -> None:
-    if SHARED:
-        try:
-            _redis("SET", KEY + _mid(mid), json.dumps(state), "EX", TTL_S)
-        except Exception as e:
-            log.warning("cart store unreachable: %s", e)
-    else:
-        _mem[_mid(mid)] = state
+    kv.put(KEY + _mid(mid), state, TTL_S)
 
 
 def _event(state: dict, source: str, kind: str, **data: Any) -> None:

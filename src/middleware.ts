@@ -25,6 +25,6 @@ export const config = {
   // Node.js, not Edge: Vercel services don't support Edge functions
   runtime: "nodejs",
   // everything except Next's own static files, the favicon, and Twilio's webhook for texts to Nora
-  // (Twilio can't log in; the agent checks Twilio's signature on every request instead)
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/nora/sms/twilio|api/nora/sms/sendblue).*)"],
+  // and Telnyx's call instructions (neither can log in; the agent checks Twilio's signature on texts)
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/nora/sms/twilio|api/nora/sms/sendblue|api/call-rep/texml|api/call-rep/status).*)"],
 };

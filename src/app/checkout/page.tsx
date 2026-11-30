@@ -129,6 +129,7 @@ export default function Checkout() {
   const router = useRouter();
   const { lines, setQty: setLineQty } = useShop();
   const session = useSession();
+  const memberId = session.member ? session.memberId : undefined;
   // gate: not a member yet, so joining comes first · welcome: the membership turn · order: delivery and payment
   const [phase, setPhase] = useState<"loading" | "gate" | "welcome" | "order">("loading");
   const plan = useRef<Autopilot | null>(null);
@@ -560,6 +561,22 @@ export default function Checkout() {
                     tip: tipAmt,
                     total: Math.round(total * 100) / 100,
                   });
+                  // and with the Club, so the team can deliver it and tracking follows its status
+                  fetch("/api/orders", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      id,
+                      member: memberId,
+                      day,
+                      slot,
+                      address_label: where,
+                      address_line: ADDRESSES.find((a) => a.id === address)?.line ?? "",
+                      lines: lines.map((l) => ({ id: l.id, qty: l.qty })),
+                      total: Math.round(total * 100) / 100,
+                    }),
+                    keepalive: true,
+                  }).catch(() => {});
                   setTimeout(() => router.push(`/orders/${id}?tip=${tipAmt.toFixed(2)}&window=${encodeURIComponent(`${day} ${slot}`)}&to=${encodeURIComponent(where)}`), 700);
                 }}
               >

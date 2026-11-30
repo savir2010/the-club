@@ -2,19 +2,27 @@
 
 import { useState } from "react";
 import { Phone } from "lucide-react";
+import { useSession } from "@/lib/session";
 
 /**
- * "Speak to someone": a copper button that sits beside Ask Nora at the bottom right and rings a
- * representative's phone through /api/call-rep. On phones it's a round button like Nora's.
+ * "Speak to someone": a copper button that sits beside Ask Nora at the bottom right. For a signed-in
+ * member, /api/call-rep calls their phone and connects them to a representative; for a guest it
+ * rings the representative. On phones it's a round button like Nora's.
  */
 export function CallRepButton({ hidden = false }: { hidden?: boolean }) {
   const [state, setState] = useState<"idle" | "calling" | "done" | "error">("idle");
+  const { member, memberId } = useSession();
+  const bridged = member && !!memberId;
 
   const call = async () => {
     if (state === "calling") return;
     setState("calling");
     try {
-      const r = await fetch("/api/call-rep", { method: "POST" });
+      const r = await fetch("/api/call-rep", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bridged ? { member_id: memberId } : {}),
+      });
       const body = (await r.json().catch(() => ({}))) as { ok?: boolean };
       setState(r.ok && body.ok ? "done" : "error");
     } catch {
@@ -25,12 +33,14 @@ export function CallRepButton({ hidden = false }: { hidden?: boolean }) {
 
   const [title, note] =
     state === "calling"
-      ? ["Calling…", "Reaching a representative"]
+      ? ["Calling…", bridged ? "Ringing your phone" : "Reaching a representative"]
       : state === "done"
-        ? ["Representative called", "They’ll be with you shortly"]
+        ? bridged
+          ? ["Pick up your phone", "We’ll connect you to someone"]
+          : ["Representative called", "They’ll be with you shortly"]
         : state === "error"
           ? ["Couldn’t call", "Tap to try again"]
-          : ["Speak to someone", "A real person, right now"];
+          : ["Speak to someone", bridged ? "We’ll call you and connect you" : "A real person, right now"];
 
   return (
     <button
