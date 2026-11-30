@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ShoppingBag, X } from "lucide-react";
+import { ChevronUp, ShoppingBag, X } from "lucide-react";
 import { BoxMeter, CartLine, CartSummary, totals } from "@/components/cart";
-import { money } from "@/lib/data";
+import { BOX, money } from "@/lib/data";
 import { useSession } from "@/lib/session";
 import { Monogram } from "@/components/brand";
 import { useShop } from "./ShopState";
@@ -15,6 +15,10 @@ export function CartDrawer() {
   const router = useRouter();
   const { member } = useSession();
   const t = totals(lines);
+  // phones: the savings breakdown folds into one line, so the cart itself gets the room
+  const [details, setDetails] = useState(false);
+  const boxNote = t.boxed ? `box ${BOX.pct}% off` : t.toBox > 0 ? `add ${t.toBox} more for ${BOX.pct}% off` : "";
+  const savingsLine = [member ? `You save ${money(t.savings)}` : `Members pay ${money(t.member)}`, boxNote].filter(Boolean).join(" · ");
 
   useEffect(() => {
     if (!cartOpen) return;
@@ -91,7 +95,64 @@ export function CartDrawer() {
             ))}
           </ul>
         )}
-        <div className="border-t border-[var(--color-hairline)] px-5 pt-5 pb-6">
+        {/* phones: one savings line (tap for the breakdown) and subtotal beside the checkout button */}
+        <div className="border-t border-[var(--color-hairline)] px-4 pt-3 pb-[max(14px,env(safe-area-inset-bottom))] sm:hidden">
+          {lines.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setDetails((v) => !v)}
+              aria-expanded={details}
+              aria-controls="cart-savings"
+              className="flex w-full items-center gap-2.5 py-1 text-left text-[13px]"
+            >
+              <Monogram size={22} />
+              <span className="tnum min-w-0 flex-1 truncate font-medium">{savingsLine}</span>
+              <span className="flex shrink-0 items-center gap-1 text-[12px] text-[var(--color-muted)]">
+                {details ? "Hide" : "Details"}
+                <ChevronUp size={14} className={`transition-transform ${details ? "" : "rotate-180"}`} aria-hidden />
+              </span>
+            </button>
+          )}
+          {details && lines.length > 0 && (
+            <div id="cart-savings" className="mt-3 animate-[fade-up_200ms_var(--ease-out)_both]">
+              <BoxMeter lines={lines} className="mb-3" />
+              <dl className="tnum space-y-1.5 text-[13px]">
+                {(
+                  [
+                    [`Items (${t.count})`, money(t.retail)],
+                    ["Member prices", `−${money(t.retail - t.base)}`],
+                    ...(t.boxed ? [[`Box ${BOX.pct}% off`, `−${money(t.box)}`]] : []),
+                    ["Delivery", "Free"],
+                    [member ? "You pay" : "Members pay", money(t.member)],
+                  ] as [string, string][]
+                ).map(([k, v], i, all) => (
+                  <div key={k} className={`flex justify-between ${i === all.length - 1 ? "border-t border-[var(--color-hairline)] pt-1.5 font-medium" : "text-[var(--color-muted)]"}`}>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              {!member && <p className="mt-2 text-[12px] text-[var(--color-muted)]">You&rsquo;ll join in a few steps at checkout; the member price applies then.</p>}
+            </div>
+          )}
+          <div className="mt-3 flex items-center gap-4">
+            <div className="shrink-0">
+              <p className="text-[11px] text-[var(--color-muted)]">Subtotal · free delivery</p>
+              <p className="num mt-0.5 text-[22px] leading-none">{money(member ? t.member : t.retail)}</p>
+            </div>
+            <Link
+              href="/checkout"
+              data-review-order
+              aria-disabled={lines.length === 0}
+              onClick={() => setCartOpen(false)}
+              className={`btn btn-primary h-12 flex-1 ${lines.length === 0 ? "pointer-events-none opacity-40" : ""}`}
+            >
+              Checkout
+            </Link>
+          </div>
+        </div>
+
+        <div className="hidden border-t border-[var(--color-hairline)] px-5 pt-5 pb-6 sm:block">
           {!member && lines.length > 0 && (
             <div className="mb-4 flex items-center gap-3 text-[14px]">
               <Monogram size={30} />
@@ -105,6 +166,7 @@ export function CartDrawer() {
           <CartSummary lines={lines} />
           <Link
             id="review-order"
+            data-review-order
             href="/checkout"
             aria-disabled={lines.length === 0}
             onClick={() => setCartOpen(false)}

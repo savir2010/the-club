@@ -296,7 +296,7 @@ export function Storefront() {
       <section className="nora-hero">
         <div className="grid items-stretch lg:grid-cols-[1.1fr_1fr]">
           {/* the same height signed in or out: sized for the guest copy, which runs a line longer */}
-          <div className="flex min-h-[560px] flex-col justify-center px-5 py-16 sm:min-h-[670px] sm:px-12 sm:py-24 lg:min-h-[720px] lg:pr-16 lg:pl-[max(4rem,calc(50vw-800px+4rem))] xl:pr-24 xl:pl-[max(6rem,calc(50vw-800px+6rem))]">
+          <div className="flex min-h-[520px] flex-col justify-center px-5 py-12 sm:min-h-[670px] sm:px-12 sm:py-24 lg:min-h-[720px] lg:pr-16 lg:pl-[max(4rem,calc(50vw-800px+4rem))] xl:pr-24 xl:pl-[max(6rem,calc(50vw-800px+6rem))]">
             <p className="flex animate-[fade-in_900ms_var(--ease-out)_both] items-center gap-2.5 text-[12px] text-[var(--color-muted)]">
               <ClubSeal /> {member ? `Member prices are on · you save ${MEMBER_SAVE_PCT}%` : `Open to browse · members save ${MEMBER_SAVE_PCT}%`}
             </p>

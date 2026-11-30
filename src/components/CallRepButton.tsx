@@ -42,6 +42,10 @@ export function CallRepButton({ hidden = false }: { hidden?: boolean }) {
           ? ["Couldn’t call", "Tap to try again"]
           : ["Speak to someone", bridged ? "We’ll call you and connect you" : "A real person, right now"];
 
+  // phones show one short line in the bottom bar; the title and note show from sm up
+  const short =
+    state === "calling" ? "Calling…" : state === "done" ? (bridged ? "Pick up your phone" : "Rep called") : state === "error" ? "Try again" : "Speak to someone";
+
   return (
     <button
       type="button"
@@ -51,13 +55,14 @@ export function CallRepButton({ hidden = false }: { hidden?: boolean }) {
       tabIndex={hidden ? -1 : 0}
       aria-label={`${title}. ${note}`}
       aria-live="polite"
-      className={`call-ring relative flex origin-bottom-right items-center gap-3.5 rounded-full bg-[var(--color-copper)] p-1.5 text-white shadow-[var(--shadow-float)] transition-[transform,opacity,background-color] ease-[var(--ease-out)] hover:-translate-y-0.5 hover:bg-[var(--color-copper-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-copper)] active:scale-95 disabled:cursor-progress sm:rounded-none sm:py-2 sm:pr-6 sm:pl-2 ${
+      className={`call-ring relative flex h-[52px] flex-1 origin-bottom-right items-center justify-center gap-2.5 bg-[var(--color-copper)] px-3 text-white shadow-[var(--shadow-float)] transition-[transform,opacity,background-color] ease-[var(--ease-out)] hover:-translate-y-0.5 hover:bg-[var(--color-copper-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-copper)] active:scale-95 disabled:cursor-progress sm:h-auto sm:flex-none sm:justify-start sm:gap-3.5 sm:rounded-none sm:py-2 sm:pr-6 sm:pl-2 ${
         hidden ? "pointer-events-none scale-50 opacity-0 duration-200" : "scale-100 opacity-100 delay-100 duration-500"
       }`}
     >
-      <span className="grid size-11 shrink-0 place-items-center rounded-full bg-white/15 ring-1 ring-white/30">
-        <Phone size={19} strokeWidth={1.6} aria-hidden className={state === "calling" ? "animate-pulse" : ""} />
+      <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/15 ring-1 ring-white/30 sm:size-11">
+        <Phone size={17} strokeWidth={1.6} aria-hidden className={state === "calling" ? "animate-pulse" : ""} />
       </span>
+      <span className="text-[14px] font-medium whitespace-nowrap sm:hidden">{short}</span>
       <span className="hidden text-left sm:block">
         <span className="display block text-[19px] leading-none">{title}</span>
         <span className="mt-1 block text-[12px] text-white/80">{note}</span>
