@@ -6,7 +6,20 @@ from config import load
 
 CATALOG: list[dict] = load("catalog.json")
 BUNDLES: list[dict] = load("bundles.json")
-MEMBER: dict = load("member.json")
+MEMBER: dict = load("member.json")  # the base profile every demo member starts from
+# The demo members (members.json): who they are, on top of the base profile. The first is the default.
+MEMBERS: dict[str, dict] = {m["id"]: {**MEMBER, **m} for m in load("members.json")["members"]}
+DEFAULT_MEMBER = next(iter(MEMBERS))
+
+
+def member(mid: str | None) -> dict:
+    return MEMBERS.get(mid or "", MEMBERS[DEFAULT_MEMBER])
+
+
+def member_for_phone(handle: str) -> str | None:
+    """The member whose registered mobile this is (last 10 digits), if any."""
+    d = re.sub(r"\D", "", handle)[-10:]
+    return next((mid for mid, m in MEMBERS.items() if re.sub(r"\D", "", m.get("phone", ""))[-10:] == d), None) if len(d) == 10 else None
 LIMITS: dict = load("limits.json")
 BOX: dict = load("settings.json")["box"]  # any BOX["size"] items take BOX["pct"]% off the member subtotal
 BY_ID = {p["id"]: p for p in CATALOG}
@@ -134,8 +147,8 @@ def limit_problem(cart: list[Line]) -> str | None:
     return None
 
 
-def member_profile() -> dict:
-    m = MEMBER
+def member_profile(mid: str | None = None) -> dict:
+    m = member(mid)
     return {"first_name": m["first"], "last_name": m["last"], "member_since": m["since"], "plan": m["plan"],
             "likes": m["likes"], "dislikes": m["dislikes"],
             "the_usual": {"meaning": "Their most recent order. Add these lines when they ask for the usual.",

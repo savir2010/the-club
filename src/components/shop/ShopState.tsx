@@ -43,7 +43,8 @@ const plain = (ls: Line[]) => ls.map(({ id, qty }) => ({ id, qty }));
 const same = (a: Line[], b: Line[]) => JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 
 export function ShopProvider({ children }: { children: ReactNode }) {
-  const { member, ready } = useSession();
+  const { member, ready, memberId } = useSession();
+  const who = member && memberId ? `member=${encodeURIComponent(memberId)}` : "";
   const [lines, setLines] = useState<Line[]>(START);
   const [cartOpen, setCartOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
@@ -80,6 +81,20 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const synced = useRef(false);
   const remote = useRef<Line[] | null>(null); // last cart taken from the agent; not sent back
 
+  // Each member has their own cart. When a different member signs in (or someone signs out), this
+  // tab's cart was someone else's: start empty. A guest who joins keeps their basket.
+  const lastMember = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!ready) return;
+    const now = member ? memberId : undefined;
+    if (lastMember.current && lastMember.current !== now) {
+      setLines([]);
+      linesRef.current = [];
+      version.current = 0;
+    }
+    lastMember.current = now;
+  }, [ready, member, memberId]);
+
   useEffect(() => {
     if (!ready || !member) {
       synced.current = false;
@@ -89,13 +104,13 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     let timer: number | undefined;
 
     const push = async (ls: Line[]) => {
-      const r = await fetch("/api/nora/cart", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: plain(ls) }) });
+      const r = await fetch(`/api/nora/cart?${who}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: plain(ls) }) });
       if (r.ok) version.current = Math.max(version.current, (await r.json()).v);
     };
 
     const poll = async () => {
       try {
-        const r = await fetch(`/api/nora/cart?since=${version.current}`, { cache: "no-store" });
+        const r = await fetch(`/api/nora/cart?since=${version.current}&${who}`, { cache: "no-store" });
         if (r.ok) {
           const d: { v: number; lines: Line[]; events: CartEvent[] } = await r.json();
           if (d.v < version.current) version.current = 0; // the agent restarted
@@ -124,7 +139,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
 
     (async () => {
       try {
-        const r = await fetch("/api/nora/cart?since=0", { cache: "no-store" });
+        const r = await fetch(`/api/nora/cart?since=0&${who}`, { cache: "no-store" });
         if (!r.ok) throw new Error();
         const d: { v: number; lines: Line[] } = await r.json();
         version.current = d.v;
@@ -145,7 +160,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       synced.current = false;
       window.clearTimeout(timer);
     };
-  }, [member, ready]);
+  }, [member, ready, who]);
 
   // send the site's own changes (never echo back a cart that just came from the agent)
   useEffect(() => {
@@ -153,13 +168,13 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     if (remote.current && same(remote.current, lines)) return;
     remote.current = null;
     const t = window.setTimeout(() => {
-      fetch("/api/nora/cart", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: plain(lines) }) })
+      fetch(`/api/nora/cart?${who}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: plain(lines) }) })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => d && (version.current = Math.max(version.current, d.v)))
         .catch(() => {});
     }, 250);
     return () => window.clearTimeout(t);
-  }, [lines, member]);
+  }, [lines, member, who]);
 
   const add = useCallback((id: string, qty = 1, openCart = true) => {
     setLines((ls) =>
