@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 import config
 import shop
+import call_log
 import cart_store
 import sms_bridge
 import sendblue_sms
@@ -283,6 +284,34 @@ def cart_put(req: CartPut, member: str = ""):
     """The site's own changes (adds, quantity, Nora in the web chat)."""
     v = cart_store.replace(member, [l.model_dump() for l in req.lines], source="web")
     return {"v": v}
+
+
+class CallNew(BaseModel):
+    id: str = Field(default="", max_length=40)
+    member: str | None = Field(default=None, max_length=40)
+    phone: str = Field(default="", max_length=40)
+    via: Literal["button", "nora", "inbound", "callback"] = "button"
+    provider: str = Field(default="", max_length=20)
+    status: Literal["ringing", "failed"] = "ringing"
+
+
+class CallUpdate(BaseModel):
+    status: Literal["ringing", "connected", "missed", "unanswered", "failed"] | None = None
+    resolved: bool | None = None
+
+
+@app.post("/calls")
+def calls_add(req: CallNew):
+    """The shop logs a call it placed (or one that came in) for the admin's call queue."""
+    member = req.member if req.member in shop.MEMBERS else shop.member_for_phone(req.phone)
+    return {"id": call_log.add(member=member, phone=req.phone, via=req.via, provider=req.provider, status=req.status, call_id=req.id)}
+
+
+@app.patch("/calls/{cid}")
+def calls_update(cid: str, req: CallUpdate):
+    """The phone service reports how a call went."""
+    c = call_log.update(cid, status=req.status, resolved=req.resolved)
+    return c or JSONResponse({"message": "No such call."}, status_code=404)
 
 
 class SmsInject(BaseModel):

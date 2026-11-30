@@ -18,10 +18,12 @@ type ShopState = {
   dismissNotice: (key: string) => void;
 };
 
-/** Something a member really did by texting Nora. Only real texts (source "sms") make one. */
-export type TextNotice =
-  | { key: string; kind: "add" | "remove"; id: string; qty: number }
-  | { key: string; kind: "order"; order: NonNullable<CartEvent["order"]> };
+/** A change to the member's cart made somewhere else: by texting Nora (only real texts, source "sms")
+ *  or by the Club team in the admin (source "admin"). */
+export type TextNotice = { via: "sms" | "admin" } & (
+  | { key: string; kind: "add" | "remove" | "set"; id: string; qty: number }
+  | { key: string; kind: "order"; order: NonNullable<CartEvent["order"]> }
+);
 
 const Ctx = createContext<ShopState | null>(null);
 
@@ -116,16 +118,15 @@ export function ShopProvider({ children }: { children: ReactNode }) {
           if (d.v < version.current) version.current = 0; // the agent restarted
           const theirs = d.events.filter((e) => e.source !== "web");
           version.current = Math.max(version.current, d.v);
-          // Announce only what a real text did. Rehearsal (dry-run) changes are tagged differently.
-          const fromTexts: TextNotice[] = d.events.flatMap((e): TextNotice[] =>
-            e.source !== "sms"
-              ? []
-              : e.kind === "order" && e.order
-                ? [{ key: `o${e.v}`, kind: "order", order: e.order }]
-                : (e.kind === "add" || e.kind === "remove") && e.id
-                  ? [{ key: `e${e.v}`, kind: e.kind, id: e.id, qty: e.qty ?? 1 }]
-                  : [],
-          );
+          // Announce what a real text or the Club team did. Rehearsal (dry-run) changes are tagged differently.
+          const fromTexts: TextNotice[] = d.events.flatMap((e): TextNotice[] => {
+            if (e.source !== "sms" && e.source !== "admin") return [];
+            const via = e.source;
+            if (e.kind === "order" && e.order) return [{ via, key: `o${e.v}`, kind: "order", order: e.order }];
+            if ((e.kind === "add" || e.kind === "remove" || (e.kind === "set" && via === "admin")) && e.id)
+              return [{ via, key: `e${e.v}`, kind: e.kind, id: e.id, qty: e.qty ?? 1 }];
+            return [];
+          });
           if (fromTexts.length) setNotices((ns) => [...ns, ...fromTexts].slice(-3));
           if (theirs.length && !same(d.lines, linesRef.current)) {
             const added = new Set(theirs.filter((e) => e.kind === "add").map((e) => e.id));

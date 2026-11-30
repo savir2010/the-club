@@ -2,15 +2,15 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
-import { MessageCircle, X } from "lucide-react";
+import { Headset, MessageCircle, X } from "lucide-react";
 import { PRODUCTS, PERSONA } from "@/lib/data";
 import { NoraAvatar } from "@/components/brand";
 import { ProductArt } from "@/components/ProductArt";
 import { useShop, type TextNotice } from "./ShopState";
 
 /**
- * Cards for things the member really did by texting Nora: an item added or removed, or an order
- * placed. They appear only when a real text changed the shared cart (never for rehearsal texts).
+ * Cards for changes to the member's cart made somewhere else: by texting Nora (an item added or
+ * removed, or an order placed; never for rehearsal texts), or by the Club team in the admin.
  */
 export function TextNotices() {
   const { notices, dismissNotice, setCartOpen } = useShop();
@@ -40,10 +40,22 @@ function Notice({ n, dismiss, openCart }: { n: TextNotice; dismiss: (key: string
       className="pointer-events-auto w-full animate-[fade-up_320ms_var(--ease-out)_both] rounded-[var(--radius-card)] border border-[var(--color-hairline-strong)] bg-[var(--color-raised)] p-4 shadow-[0_18px_40px_-20px_rgb(17_17_17/0.5)]"
     >
       <div className="flex items-center gap-2.5">
-        <NoraAvatar size={28} />
+        {n.via === "admin" ? (
+          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[var(--color-ink)] text-[var(--color-canvas)]">
+            <Headset size={14} strokeWidth={1.6} aria-hidden />
+          </span>
+        ) : (
+          <NoraAvatar size={28} />
+        )}
         <p className="flex-1 text-[12px] text-[var(--color-muted)]">
-          <MessageCircle size={12} className="mr-1 inline -translate-y-px" aria-hidden />
-          By text with {PERSONA.name} · just now
+          {n.via === "admin" ? (
+            "From the Club team · just now"
+          ) : (
+            <>
+              <MessageCircle size={12} className="mr-1 inline -translate-y-px" aria-hidden />
+              By text with {PERSONA.name} · just now
+            </>
+          )}
         </p>
         <button className="icon-btn -m-1.5 p-1.5 text-[var(--color-muted)]" onClick={onClose} aria-label="Dismiss">
           <X size={15} aria-hidden />
@@ -67,9 +79,11 @@ function Notice({ n, dismiss, openCart }: { n: TextNotice; dismiss: (key: string
               <ProductArt category={p.category} brand={p.brand} image={p.image} className="size-full" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-[14px] font-medium">{n.kind === "add" ? "Added to your cart" : "Removed from your cart"}</p>
+              <p className="text-[14px] font-medium">
+                {n.kind === "add" ? "Added to your cart" : n.kind === "set" ? "Quantity updated" : "Removed from your cart"}
+              </p>
               <p className="truncate text-[13px] text-[var(--color-muted)]">
-                {n.kind === "add" && n.qty > 1 ? `${n.qty} × ` : ""}
+                {(n.kind === "add" && n.qty > 1) || n.kind === "set" ? `${n.qty} × ` : ""}
                 {p.name}
               </p>
             </div>

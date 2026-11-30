@@ -318,8 +318,8 @@ def run_tool(name: str, raw: Any, cart: list[shop.Line], emit: Emit, member: boo
                 note = "The member is being taken to checkout to review it."
             return _json({"ok": True, "note": note, "plan": plan, "cart": shop.cart_view(cart)})
         case "call_representative":
-            ok, msg = rep_call.call_representative()
-            return Outcome(content=msg + (" Tell the shopper in one short line that a representative has been called." if ok
+            ok, msg = rep_call.call_representative(shop.member(member_id).get("phone", "") if member else "", shop.member(member_id)["id"] if member else None)
+            return Outcome(content=msg + (" Tell the shopper in one short line what is happening." if ok
                                           else " Tell the shopper plainly and offer to keep helping."), is_error=not ok)
         case "suggest_replies":
             replies = [r.strip()[:40] for r in a["replies"] if r.strip()][:4]
