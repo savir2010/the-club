@@ -194,9 +194,9 @@ function Header() {
 
   return (
     <header className="bar sticky top-0 z-30 border-b border-[var(--color-hairline)]">
-      <div className="mx-auto grid h-[68px] max-w-[1600px] grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 sm:px-8 lg:h-[76px] lg:px-12">
+      <div className="mx-auto grid h-[64px] max-w-[1600px] grid-cols-[auto_1fr] items-center gap-4 px-4 sm:px-8 md:h-[68px] md:grid-cols-[1fr_auto_1fr] lg:h-[76px] lg:px-12">
         {/* left: search on desktop, delivery on wide screens */}
-        <div className="flex min-w-0 items-center gap-6">
+        <div className="hidden min-w-0 items-center gap-6 md:flex">
           <form
             action="/shop"
             role="search"
@@ -210,7 +210,7 @@ function Header() {
           </Link>
         </div>
 
-        <Wordmark href="/shop" className="justify-self-center" />
+        <Wordmark href="/shop" className="justify-self-start md:justify-self-center" />
 
         <nav aria-label="Account" className="flex items-center justify-end gap-1 sm:gap-3">
           <ThemeToggle />

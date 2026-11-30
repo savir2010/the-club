@@ -317,7 +317,10 @@ export function NoraChat() {
       } catch {}
       setCartOpen(true);
       await sleep(900);
-      const review = document.getElementById("review-order");
+      // the checkout button that's on screen (phones show a compact one)
+      const review =
+        Array.from(document.querySelectorAll<HTMLElement>("[data-review-order]")).find((el) => el.offsetParent) ??
+        document.getElementById("review-order");
       await pointer.api.moveTo(review, plan.pay ? "Heading to checkout" : memberRef.current ? "Reviewing your order" : "Taking you to checkout");
       await pointer.api.click(review); // the link itself goes to /checkout
       setBusy(false);
@@ -397,18 +400,24 @@ export function NoraChat() {
       {pointer.node}
 
       {/* Bottom right: a real person stacked above Nora. Both step aside while the chat is open. */}
-      <div className={`fixed right-5 bottom-5 z-40 flex flex-col items-end gap-3 sm:items-stretch ${mounted ? "pointer-events-none" : ""}`}>
+      <div className={`fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 flex flex-row gap-2 sm:inset-x-auto sm:right-5 sm:bottom-5 sm:flex-col sm:items-stretch sm:gap-3 ${mounted ? "pointer-events-none" : ""}`}>
       <CallRepButton hidden={mounted} />
       <button
         onClick={() => setChatOpen(true)}
         aria-hidden={mounted}
         tabIndex={mounted ? -1 : 0}
-        className={`launcher-ring group relative flex origin-bottom-right items-center gap-3.5 rounded-full border border-[var(--color-hairline-strong)] bg-[var(--color-raised)] p-1.5 pr-1.5 shadow-[var(--shadow-float)] transition-[transform,opacity,box-shadow] ease-[var(--ease-out)] hover:-translate-y-0.5 active:scale-95 sm:rounded-none sm:py-2 sm:pr-6 sm:pl-2 ${
+        className={`launcher-ring group relative flex h-[52px] flex-1 origin-bottom-right items-center justify-center gap-2.5 border border-[var(--color-hairline-strong)] bg-[var(--color-raised)] px-3 shadow-[var(--shadow-float)] transition-[transform,opacity,box-shadow] ease-[var(--ease-out)] hover:-translate-y-0.5 active:scale-95 sm:h-auto sm:flex-none sm:justify-start sm:gap-3.5 sm:rounded-none sm:py-2 sm:pr-6 sm:pl-2 ${
           mounted ? "pointer-events-none scale-50 opacity-0 duration-200" : "scale-100 opacity-100 delay-150 duration-500"
         }`}
         aria-label={`Ask ${PERSONA.name}, your concierge`}
       >
-        <NoraAvatar size={44} status />
+        <span className="sm:hidden" aria-hidden>
+          <NoraAvatar size={30} status />
+        </span>
+        <span className="text-[14px] font-medium sm:hidden">Ask {PERSONA.name}</span>
+        <span className="hidden sm:block">
+          <NoraAvatar size={44} status />
+        </span>
         <span className="hidden text-left sm:block">
           <span className="display block text-[19px] leading-none">Ask {PERSONA.name}</span>
           <span className="mt-1 block text-[12px] text-[var(--color-muted)]">Your concierge</span>

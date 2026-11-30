@@ -627,7 +627,14 @@ html.reveal-ready .reveal-pending.is-in [data-reveal-child] { opacity: 1; transf
   pointer-events: none;
   animation: call-ring 3.4s var(--ease-out) 1.6s infinite both;
 }
-@media (max-width: 639px) { .call-ring::before { border-radius: 999px; } }
+@media (max-width: 639px) {
+  .call-ring::before { animation-name: call-ring-bar; }
+  .launcher-ring::before { display: none; }
+}
+@keyframes call-ring-bar {
+  0% { transform: scale(1); opacity: 0.7; }
+  45%, 100% { transform: scale(1.06, 1.3); opacity: 0; }
+}
 @keyframes call-ring {
   0% { transform: scale(1); opacity: 0.7; }
   45%, 100% { transform: scale(1.18, 1.35); opacity: 0; }

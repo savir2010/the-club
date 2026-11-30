@@ -16,7 +16,7 @@ export function TextNotices() {
   const { notices, dismissNotice, setCartOpen } = useShop();
   if (!notices.length) return null;
   return (
-    <div className="pointer-events-none fixed right-4 bottom-4 left-4 z-[70] flex flex-col items-end gap-2.5 sm:top-[124px] sm:right-6 sm:bottom-auto sm:left-auto sm:w-[360px]" aria-live="polite">
+    <div className="pointer-events-none fixed right-4 bottom-[84px] left-4 z-[70] flex flex-col items-end gap-2.5 sm:top-[124px] sm:right-6 sm:bottom-auto sm:left-auto sm:w-[360px]" aria-live="polite">
       {notices.map((n) => (
         <Notice key={n.key} n={n} dismiss={dismissNotice} openCart={() => setCartOpen(true)} />
       ))}
