@@ -4,11 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, ChevronLeft, Landmark, Lock, MapPin, Repeat } from "lucide-react";
-import { ADDRESSES, DELIVERY_SLOTS, MEMBER, PERSONA, SUBSCRIBE, TAX_RATE, byId, everyLabel, money, subscribePct } from "@/lib/data";
+import { ADDRESSES, DELIVERY_SLOTS, PERSONA, SUBSCRIBE, TAX_RATE, byId, everyLabel, money, subscribePct } from "@/lib/data";
 import { isoIn, longDate, useSubscriptions } from "@/lib/subscriptions";
 import { newOrderId, saveOrder } from "@/lib/trip";
 import { Monogram, NoraAvatar, Wordmark } from "@/components/brand";
-import { useSession } from "@/lib/session";
+import { useSession, useMember } from "@/lib/session";
 import { useShop } from "@/components/shop/ShopState";
 import { MembershipFlow } from "@/components/membership/MembershipFlow";
 import { useNoraPointer } from "@/components/NoraPointer";
@@ -37,6 +37,7 @@ function Section({ title, action, children }: { title: string; action?: React.Re
 
 /** The turn: membership is active and the member price lands on this order. */
 function Welcome({ savings, onContinue }: { savings: number; onContinue: () => void }) {
+  const me = useMember();
   const next = useRef(onContinue);
   next.current = onContinue;
   useEffect(() => {
@@ -52,7 +53,7 @@ function Welcome({ savings, onContinue }: { savings: number; onContinue: () => v
         </span>
       </div>
       <h2 className="display mt-8 text-[40px] leading-[1.05] sm:text-[48px] motion-safe:animate-[fade-up_500ms_var(--ease-out)_250ms_both]">
-        You&rsquo;re a member, {MEMBER.first}.
+        You&rsquo;re a member, {me.first}.
       </h2>
       <p className="mt-4 max-w-[46ch] text-[17px] text-[var(--color-ivory)]/85 motion-safe:animate-[fade-up_500ms_var(--ease-out)_400ms_both]">
         Member prices are now applied to this order
@@ -124,6 +125,7 @@ function GateSummary({ joined = false }: { joined?: boolean }) {
 }
 
 export default function Checkout() {
+  const me = useMember();
   const router = useRouter();
   const { lines, setQty: setLineQty } = useShop();
   const session = useSession();
@@ -209,7 +211,7 @@ export default function Checkout() {
           await step(`slot-${auto.window}`, `Picking ${auto.window}`);
         }
         if (auto.pay) {
-          await p.moveTo(q("pay-with"), `Paying with ${MEMBER.bank}`);
+          await p.moveTo(q("pay-with"), `Paying with ${me.bank}`);
           await sleep(700);
           setNora("Nora is placing your order");
           await step("place-order", "Placing your order");
@@ -398,7 +400,7 @@ export default function Checkout() {
                   <Landmark size={18} strokeWidth={1.4} aria-hidden />
                 </span>
                 <div>
-                  <p className="tnum">{MEMBER.bank}</p>
+                  <p className="tnum">{me.bank}</p>
                   <p className="text-[13px] text-[var(--color-muted)]">Chase · Paid straight from your account (demo)</p>
                 </div>
               </div>

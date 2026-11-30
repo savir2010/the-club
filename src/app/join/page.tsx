@@ -3,12 +3,13 @@
 import { useState } from "react";
 import Link from "next/link";
 import { JoinArrival } from "@/components/JoinTransition";
-import { MEMBER, PERSONA } from "@/lib/data";
-import { useSession } from "@/lib/session";
+import { PERSONA } from "@/lib/data";
+import { useSession, useMember } from "@/lib/session";
 import { NoraAvatar, Wordmark } from "@/components/brand";
 import { MembershipFlow } from "@/components/membership/MembershipFlow";
 
 export default function Join() {
+  const me = useMember();
   const { signedIn, join } = useSession();
   const [done, setDone] = useState(false);
 
@@ -52,7 +53,7 @@ export default function Join() {
           ) : (
             <div className="max-w-[560px] animate-[fade-up_300ms_var(--ease-out)_both] pt-4">
               <NoraAvatar size={88} status />
-              <h1 className="display mt-8 text-[48px] sm:text-[60px]">Welcome to the Club, {MEMBER.first}.</h1>
+              <h1 className="display mt-8 text-[48px] sm:text-[60px]">Welcome to the Club, {me.first}.</h1>
               <div className="mt-6 max-w-[52ch] space-y-4 text-[17px] leading-relaxed text-[var(--color-ivory)]/90">
                 <p>
                   I&rsquo;m {PERSONA.name}, your concierge. Member prices are now on across the shop. Tell me what you&rsquo;re after and

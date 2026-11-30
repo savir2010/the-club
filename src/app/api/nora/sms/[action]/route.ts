@@ -1,5 +1,6 @@
 // Texting Nora: register the member's mobile (from the join flow), read whether texting is live,
-// have Nora text this week's picks (weekly), and receive texts sent to her Twilio number (twilio).
+// have Nora text this week's picks (weekly), and receive texts sent to her Twilio number (twilio)
+// or her Sendblue number (sendblue).
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -41,9 +42,25 @@ async function twilio(req: Request) {
   }
 }
 
+/** Sendblue's webhook for messages to Nora's Sendblue number. The agent checks the ?key=. */
+async function sendblue(req: Request) {
+  try {
+    const key = new URL(req.url).searchParams.get("key") ?? "";
+    const r = await agentFetch(`/sms/sendblue?key=${encodeURIComponent(key)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-club-origin": origin(req) },
+      body: await req.text(),
+    });
+    return new Response(r.body, { status: r.status, headers: json });
+  } catch {
+    return Response.json({ message: "The concierge service isn't running." }, { status: 502 });
+  }
+}
+
 export async function POST(req: Request, { params }: { params: Promise<{ action: string }> }) {
   const action = (await params).action;
   if (action === "twilio") return twilio(req);
+  if (action === "sendblue") return sendblue(req);
   if (action !== "register" && action !== "weekly") return Response.json({ message: "Unknown action." }, { status: 404 });
   try {
     const r = await agentFetch(`/sms/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: action === "register" ? await req.text() : "{}" });

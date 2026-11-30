@@ -49,7 +49,7 @@ Every push to `main` redeploys automatically.
 
 ## Good to know
 
-- **Everyone shares one demo member, Dana.** Carts aren't kept on the server between visits: the
+- **Three demo member accounts** (`agent/data/members.json`: savir, idris, simit @rla.com), each with its own cart. Carts aren't kept on the server between visits: the
   cart lives in the browser tab.
 - **Cost:** free. Vercel's Hobby plan is meant for non-commercial use; if this becomes a paid
   client project, move to Vercel Pro.

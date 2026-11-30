@@ -4,8 +4,8 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, MapPin, Search, ShoppingBag, UserRound } from "lucide-react";
-import { CATEGORIES, MEMBER, MEMBER_SAVE_PCT, PERSONA } from "@/lib/data";
-import { useSession } from "@/lib/session";
+import { CATEGORIES, MEMBER_SAVE_PCT, PERSONA } from "@/lib/data";
+import { useSession, useMember } from "@/lib/session";
 import { NoraAvatar, Wordmark } from "@/components/brand";
 import { totals } from "@/components/cart";
 import { useShop } from "./ShopState";
@@ -22,6 +22,7 @@ export function ShopHeader() {
 }
 
 function AccountMenu() {
+  const me = useMember();
   const { signedIn, member, signOut } = useSession();
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -56,7 +57,7 @@ function AccountMenu() {
       <button
         id="account-button"
         className="bar-link flex h-10 items-center gap-2.5 px-1 text-left"
-        aria-label={signedIn ? `Account, ${MEMBER.first}` : "Account, sign in"}
+        aria-label={signedIn ? `Account, ${me.first}` : "Account, sign in"}
         aria-expanded={open}
         aria-haspopup="true"
         // a click right after hover-open keeps it open instead of toggling it shut
@@ -64,13 +65,13 @@ function AccountMenu() {
       >
         {signedIn && (
           <span className="grid size-8 shrink-0 place-items-center rounded-full border border-[var(--color-ivory)] text-[10.5px] font-medium tracking-[0.08em]">
-            {MEMBER.first[0]}
-            {MEMBER.last[0]}
+            {me.first[0]}
+            {me.last[0]}
           </span>
         )}
         {!signedIn && <UserRound size={20} strokeWidth={1.25} className="lg:hidden" aria-hidden />}
         <span className="smallcaps hidden items-center gap-1 lg:flex">
-          {signedIn ? MEMBER.first : "Sign in"} <ChevronDown size={12} strokeWidth={1.5} aria-hidden />
+          {signedIn ? me.first : "Sign in"} <ChevronDown size={12} strokeWidth={1.5} aria-hidden />
         </span>
       </button>
 
@@ -82,17 +83,17 @@ function AccountMenu() {
             <>
               <div className="flex items-center gap-3 border-b border-[var(--color-hairline)] pb-4">
                 <span className="grid size-11 place-items-center rounded-full border border-[var(--color-ivory)] text-[13px] tracking-[0.08em]">
-                  {MEMBER.first[0]}
-                  {MEMBER.last[0]}
+                  {me.first[0]}
+                  {me.last[0]}
                 </span>
                 <div className="min-w-0">
                   <p className="display text-[20px]">
-                    {MEMBER.first} {MEMBER.last}
+                    {me.first} {me.last}
                   </p>
                   <p className="flex items-center gap-1.5 text-[13px] text-[var(--color-muted)]">
                     {member ? (
                       <>
-                        <ClubSeal /> Member since {MEMBER.since}
+                        <ClubSeal /> Member since {me.since}
                       </>
                     ) : (
                       "Not a member yet"
@@ -141,6 +142,7 @@ function AccountMenu() {
 }
 
 function Header() {
+  const me = useMember();
   const { lines, setCartOpen, setChatOpen } = useShop();
   const { signedIn, member } = useSession();
   const t = totals(lines);
@@ -204,7 +206,7 @@ function Header() {
           </form>
           <Link href={signedIn ? "/account" : "/signin?next=/shop"} className="bar-link hidden shrink-0 items-center gap-1.5 text-[12px] text-[var(--color-muted)] 2xl:flex">
             <MapPin size={14} strokeWidth={1.25} aria-hidden />
-            {signedIn ? `Deliver to ${MEMBER.first} · Phoenix 85018` : "Delivering to Phoenix, AZ"}
+            {signedIn ? `Deliver to ${me.first} · Phoenix 85018` : "Delivering to Phoenix, AZ"}
           </Link>
         </div>
 

@@ -4,11 +4,11 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, MessageCircle, Repeat } from "lucide-react";
 import {
-  BOX, CATEGORIES, MEMBER, MEMBER_SAVE_PCT, MEMBER_SAVED, PAST_ORDERS, PERSONA, PRODUCTS, USUAL, WEEKLY_PICKS,
+  BOX, CATEGORIES, MEMBER_SAVE_PCT, MEMBER_SAVED, PAST_ORDERS, PERSONA, PRODUCTS, USUAL, WEEKLY_PICKS,
   byId, money, plateCutout, type Product,
 } from "@/lib/data";
 import { BoxMeter } from "@/components/cart";
-import { useSession } from "@/lib/session";
+import { useSession, useMember } from "@/lib/session";
 import { NoraAvatar } from "@/components/brand";
 import { ProductArt } from "@/components/ProductArt";
 import { ProductCard } from "@/components/shop/ProductCard";
@@ -55,6 +55,7 @@ function Thumb({ id }: { id: string }) {
 
 /** Members: the usual in one tap, this week's picks from Nora, and what the membership has saved them. */
 function ForYou() {
+  const me = useMember();
   const { add, setCartOpen } = useShop();
   const [texting, setTexting] = useState(false);
   const [sent, setSent] = useState<"idle" | "busy" | "sent" | string>("idle");
@@ -83,7 +84,7 @@ function ForYou() {
   };
 
   return (
-    <section aria-label={`For ${MEMBER.first}`} className="grid gap-12 lg:grid-cols-[1fr_1.35fr_0.85fr] lg:gap-14">
+    <section aria-label={`For ${me.first}`} className="grid gap-12 lg:grid-cols-[1fr_1.35fr_0.85fr] lg:gap-14">
       <div className={panel} data-usual>
         <h2 className={panelTitle}>Your usual</h2>
         <ul className="mt-4 space-y-3">
@@ -151,7 +152,7 @@ function ForYou() {
         <h2 className="display text-[26px] leading-tight">Your membership</h2>
         <p className="display mt-6 text-[56px] leading-none">{money(MEMBER_SAVED)}</p>
         <p className="mt-3 text-[14px] leading-snug opacity-75">
-          saved since {MEMBER.since.split(" ")[0]}, across {PAST_ORDERS.length} orders. Delivery was free every time.
+          saved since {me.since.split(" ")[0]}, across {PAST_ORDERS.length} orders. Delivery was free every time.
         </p>
         <Link href="/account" className="btn-text smallcaps mt-auto self-start pt-6">
           See your orders
@@ -281,6 +282,7 @@ function GuestStill() {
 }
 
 export function Storefront() {
+  const me = useMember();
   const { member, signedIn } = useSession();
   const { setChatOpen } = useShop();
   const best = [...PRODUCTS].filter((p) => p.in_stock).sort((a, b) => b.review_count * b.rating - a.review_count * a.rating).slice(0, 8);
@@ -299,7 +301,7 @@ export function Storefront() {
               <ClubSeal /> {member ? `Member prices are on · you save ${MEMBER_SAVE_PCT}%` : `Open to browse · members save ${MEMBER_SAVE_PCT}%`}
             </p>
             <h1 className="display mt-7 max-w-[13ch] text-[46px] leading-[1] tracking-[-0.015em] sm:text-[68px] xl:text-[84px]">
-              <span className="rise"><span>{member ? `Welcome back, ${MEMBER.first}.` : "Tonight’s shelf, at your door by eight."}</span></span>
+              <span className="rise"><span>{member ? `Welcome back, ${me.first}.` : "Tonight’s shelf, at your door by eight."}</span></span>
             </h1>
             <p className="mt-7 max-w-[44ch] animate-[fade-up_1000ms_var(--ease-out)_400ms_both] text-[15px] leading-relaxed text-[var(--color-muted)] sm:text-[16px]">
               {member

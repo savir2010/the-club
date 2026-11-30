@@ -4,7 +4,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Lock } from "lucide-react";
-import { MEMBER } from "@/lib/data";
 import { useSession } from "@/lib/session";
 import { Wordmark } from "@/components/brand";
 import { SiteFooter } from "@/components/SiteChrome";
@@ -13,6 +12,7 @@ export function SignIn({ next }: { next: string }) {
   const { signIn } = useSession();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -32,21 +32,31 @@ export function SignIn({ next }: { next: string }) {
               className="mt-8 space-y-5"
               onSubmit={(e) => {
                 e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                if (!signIn(String(f.get("login") ?? ""), String(f.get("password") ?? ""))) {
+                  setError("That email or password doesn’t match a Club account.");
+                  return;
+                }
+                setError("");
                 setBusy(true);
-                signIn();
                 setTimeout(() => router.push(next), 450);
               }}
             >
               <div>
                 <label htmlFor="email" className="field-label">Email or mobile number</label>
-                <input id="email" className="field" type="email" autoComplete="username" defaultValue={MEMBER.email} required />
+                <input id="email" name="login" className="field" type="text" inputMode="email" autoComplete="username" aria-invalid={!!error} aria-describedby={error ? "signin-error" : undefined} onChange={() => setError("")} required />
               </div>
               <div>
                 <div className="flex items-baseline justify-between">
                   <label htmlFor="pw" className="field-label">Password</label>
                   <button type="button" className="btn-text mb-1.5 text-[13px] text-[var(--color-muted)]">Forgot it?</button>
                 </div>
-                <input id="pw" className="field" type="password" autoComplete="current-password" defaultValue="clubdemo2026" required />
+                <input id="pw" name="password" className="field" type="password" autoComplete="current-password" aria-invalid={!!error} aria-describedby={error ? "signin-error" : undefined} onChange={() => setError("")} required />
+                {error ? (
+                  <p id="signin-error" role="alert" className="mt-2 text-[13px] text-[var(--color-copper)]">
+                    {error}
+                  </p>
+                ) : null}
               </div>
               <button className="btn btn-lg btn-primary w-full" disabled={busy}>
                 {busy ? (
@@ -59,7 +69,7 @@ export function SignIn({ next }: { next: string }) {
             </form>
 
             <p className="mt-5 text-[12px] leading-relaxed text-[var(--color-faint)]">
-              Demo account: {MEMBER.first} {MEMBER.last}, a Club member since {MEMBER.since}. Nothing is checked or stored.
+              Demo accounts only. Sign in with your Club email or mobile number; nothing leaves this browser.
             </p>
           </div>
 

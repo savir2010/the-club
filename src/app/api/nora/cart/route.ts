@@ -1,4 +1,4 @@
-// The member's shared cart lives on the agent, so a text to Nora shows up here in real time.
+// Each member's shared cart lives on the agent (?member=<id>), so a text to Nora shows up here in real time.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -15,9 +15,10 @@ function origin(req: Request) {
 const json = { "Content-Type": "application/json", "Cache-Control": "no-store" };
 
 export async function GET(req: Request) {
-  const since = new URL(req.url).searchParams.get("since") ?? "0";
+  const q = new URL(req.url).searchParams;
+  const since = q.get("since") ?? "0";
   try {
-    const r = await agentFetch(`/cart?since=${encodeURIComponent(since)}`, { headers: { "x-club-origin": origin(req) }, cache: "no-store" });
+    const r = await agentFetch(`/cart?since=${encodeURIComponent(since)}&member=${encodeURIComponent(q.get("member") ?? "")}`, { headers: { "x-club-origin": origin(req) }, cache: "no-store" });
     return new Response(r.body, { status: r.status, headers: json });
   } catch {
     return Response.json({ message: "The concierge service isn't running." }, { status: 502 });
@@ -25,8 +26,9 @@ export async function GET(req: Request) {
 }
 
 export async function PUT(req: Request) {
+  const member = new URL(req.url).searchParams.get("member") ?? "";
   try {
-    const r = await agentFetch(`/cart`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: await req.text() });
+    const r = await agentFetch(`/cart?member=${encodeURIComponent(member)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: await req.text() });
     return new Response(r.body, { status: r.status, headers: json });
   } catch {
     return Response.json({ message: "The concierge service isn't running." }, { status: 502 });
