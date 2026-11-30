@@ -1,19 +1,23 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { DEFAULT_MEMBER, findMember, memberById, type Member } from "@/lib/data";
 
 /*
  * Demo session. Anyone can browse and fill a cart as a guest; checkout asks them to join.
- * Signing in uses the demo account (Dana, already a member). Joining at checkout signs the
- * guest in as Dana and makes the membership active. Kept in this browser only.
+ * Signing in uses one of the demo accounts (members.json), each with its own cart and text thread.
+ * Joining at checkout signs the guest in as the first demo member. Kept in this browser only.
  *
- * URL overrides for demos and recordings: ?as=guest, ?as=member.
+ * URL overrides for demos and recordings: ?as=guest, ?as=member, ?as=<member id> (e.g. ?as=idris).
  */
 
-export type Session = { signedIn: boolean; member: boolean };
+export type Session = { signedIn: boolean; member: boolean; memberId?: string };
 type SessionApi = Session & {
   ready: boolean;
-  signIn: () => void;
+  /** The signed-in member (the first demo member while signed out). */
+  profile: Member;
+  /** Signs in when the email or mobile and password match a demo account; false otherwise. */
+  signIn: (login: string, password: string) => boolean;
   signOut: () => void;
   join: () => void;
 };
@@ -31,9 +35,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const as = new URLSearchParams(window.location.search).get("as");
       if (as === "guest") localStorage.removeItem(KEY);
-      if (as === "member") localStorage.setItem(KEY, JSON.stringify({ signedIn: true, member: true }));
+      else if (as) {
+        const m = as === "member" ? DEFAULT_MEMBER : memberById(as);
+        localStorage.setItem(KEY, JSON.stringify({ signedIn: true, member: true, memberId: m.id }));
+      }
       const saved = localStorage.getItem(KEY);
       if (saved) next = { ...GUEST, ...JSON.parse(saved) };
+      if (next.signedIn) next = { ...next, memberId: memberById(next.memberId).id };
     } catch {}
     setS(next);
     setReady(true);
@@ -51,9 +59,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     () => ({
       ...s,
       ready,
-      signIn: () => save({ signedIn: true, member: true }),
+      profile: memberById(s.memberId),
+      signIn: (login, password) => {
+        const m = findMember(login, password);
+        if (m) save({ signedIn: true, member: true, memberId: m.id });
+        return !!m;
+      },
       signOut: () => save(GUEST),
-      join: () => save({ signedIn: true, member: true }),
+      join: () => save({ signedIn: true, member: true, memberId: s.memberId ?? DEFAULT_MEMBER.id }),
     }),
     [s, ready, save],
   );
@@ -64,4 +77,9 @@ export function useSession() {
   const v = useContext(Ctx);
   if (!v) throw new Error("useSession must be used inside SessionProvider");
   return v;
+}
+
+/** The signed-in member's profile (the first demo member while signed out). */
+export function useMember() {
+  return useSession().profile;
 }

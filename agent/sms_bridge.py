@@ -3,13 +3,15 @@
 Two ways to carry the texts (NORA_SMS_PROVIDER):
   imessage (default)  Messages on this Mac; it reads chat.db and sends with AppleScript.
   twilio              Twilio SMS (twilio_sms.py); incoming texts arrive on a webhook.
+  sendblue            iMessage through Sendblue (sendblue_sms.py); incoming messages arrive on a webhook.
 
 Run on the Mac that plays Nora (Messages signed in, Full Disk Access for the terminal):
     npm run nora-sms
 
-Who can text: numbers in NORA_SMS_ALLOW, plus any number a member registers when they join on
-the website (the "registered phone" that identifies them; no separate login). Every allowed
-number shops as the demo member, and shares that member's cart with the website in real time.
+Who can text: each demo member's mobile (members.json), numbers in NORA_SMS_ALLOW, and any number
+a member registers when they join on the website. A text from a member's mobile shops as that
+member and shares their cart with the website in real time; other allowed numbers shop as the
+first member.
 
 What it reads: only messages that arrive after the bridge starts, only from allowed numbers, and
 only in one-to-one threads (group chats are skipped). Nothing else in Messages is read.
@@ -27,15 +29,18 @@ from urllib.parse import quote
 import cart_store
 import config
 import shop
+import sendblue_sms
 import twilio_sms
 from imessage import CHAT_DB, SEND, _decode_body, _query
 
 log = logging.getLogger("nora.sms")
 
 ALLOW = [n.strip() for n in os.getenv("NORA_SMS_ALLOW", "").split(",") if n.strip()]
-PROVIDER = "twilio" if os.getenv("NORA_SMS_PROVIDER", "").strip().lower() == "twilio" else "imessage"
-# Shown on the site: "Text Nora at ...". With Twilio it's the Twilio number.
-NORA_NUMBER = (twilio_sms.FROM if PROVIDER == "twilio" else "") or os.getenv("NORA_SMS_NUMBER", "").strip()
+_p = os.getenv("NORA_SMS_PROVIDER", "").strip().lower()
+PROVIDER = _p if _p in ("twilio", "sendblue") else "imessage"
+WEBHOOK = {"twilio": twilio_sms, "sendblue": sendblue_sms}.get(PROVIDER)  # providers that deliver by webhook
+# Shown on the site: "Text Nora at ...". With Twilio or Sendblue it's that service's number.
+NORA_NUMBER = (WEBHOOK.FROM if WEBHOOK else "") or os.getenv("NORA_SMS_NUMBER", "").strip()
 DRY_RUN = os.getenv("NORA_SMS_DRY_RUN", "") == "1"  # print replies instead of texting (for testing)
 # Cart changes from real texts are tagged "sms" and the website announces them. Rehearsal texts
 # (dry run) get a different tag so the website never shows a text that didn't really happen.
@@ -58,6 +63,15 @@ state: dict[str, Any] = {
     "threads": {},  # handle -> {"history": [...]}
     "outbox": [],   # dry run: what would have been texted
 }
+# Where product and order links in texts point. Defaults to the address the site is reached at,
+# but can be the online shop (e.g. https://the-club-8lz9.vercel.app) while texting runs on this Mac.
+LINK_URL = os.getenv("NORA_LINK_URL", "").strip().rstrip("/")
+
+
+def _link_base() -> str:
+    return LINK_URL or state["public_url"]
+
+
 _task: asyncio.Task | None = None
 _turn: TurnFn | None = None
 _inbox: asyncio.Queue | None = None
@@ -68,7 +82,12 @@ def _digits(n: str) -> str:
 
 
 def _allowed_list() -> list[str]:
-    return [*ALLOW, *state["registered"]]
+    return [*(m["phone"] for m in shop.MEMBERS.values() if m.get("phone")), *ALLOW, *state["registered"]]
+
+
+def _member_of(handle: str) -> str:
+    """Which member a texting number shops as."""
+    return shop.member_for_phone(handle) or shop.DEFAULT_MEMBER
 
 
 def _allowed(handle: str) -> bool:
@@ -97,8 +116,8 @@ def learn_public_url(origin: str) -> None:
     if os.getenv("NORA_PUBLIC_URL") or not origin.startswith("https://"):
         return
     state["public_url"] = origin
-    if PROVIDER == "twilio" and state["active"] and not DRY_RUN:
-        twilio_sms.point_webhook(origin)
+    if WEBHOOK and state["active"] and not DRY_RUN:
+        WEBHOOK.point_webhook(origin)
 
 
 def _send(handle: str, text: str) -> None:
@@ -109,8 +128,8 @@ def _send(handle: str, text: str) -> None:
         state["outbox"].append({"to": handle, "text": text})
         log.info("[dry run] to %s: %s", handle, text)
         return
-    if PROVIDER == "twilio":
-        twilio_sms.send(handle, text)
+    if WEBHOOK:
+        WEBHOOK.send(handle, text)
         return
     r = subprocess.run(["osascript", "-e", SEND, handle, text], capture_output=True, text=True, timeout=30)
     if r.returncode != 0:
@@ -120,6 +139,8 @@ def _send(handle: str, text: str) -> None:
 async def _say(handle: str, text: str) -> None:
     if not text.strip():
         return
+    if PROVIDER == "sendblue" and not DRY_RUN:
+        await asyncio.to_thread(sendblue_sms.typing, handle)
     await asyncio.sleep(TYPING_SECONDS)
     await asyncio.to_thread(_send, handle, text)
 
@@ -166,8 +187,8 @@ def _picks_bubbles(picks: list[dict]) -> list[str]:
         p = shop.BY_ID.get(pk["id"])
         if p:
             lines.append(f"{i}. {p['name']} ({p['format']}), ${p['member_price']:.2f}. {pk['reason'].strip()}")
-            if state["public_url"]:
-                links.append(f"{state['public_url']}/shop/{p['id']}")
+            if _link_base():
+                links.append(f"{_link_base()}/shop/{p['id']}")
     return ["\n".join(lines), *links]
 
 
@@ -182,8 +203,8 @@ def _trimmed(history: list[dict], keep: int = 240) -> list[dict]:
     return []
 
 
-def _place_order(plan: dict) -> list[str]:
-    cart = cart_store.lines()
+def _place_order(mid: str, plan: dict) -> list[str]:
+    cart = cart_store.lines(mid)
     view = shop.cart_view(cart)
     total = shop.money(view["subtotal"] * (1 + SETTINGS["tax_rate"]))
     oid = f"CL-{20512 + state['orders']}"
@@ -194,6 +215,7 @@ def _place_order(plan: dict) -> list[str]:
     n = view["item_count"]
     path = f"/orders/{oid}?window={quote(f'{day} {window}')}&to={quote(where['label'])}"
     cart_store.order_placed(
+        mid,
         {"id": oid, "items": n, "total": total, "day": day, "window": window, "to": where["label"], "path": path},
         source=SOURCE,
     )
@@ -203,8 +225,8 @@ def _place_order(plan: dict) -> list[str]:
     )
     second = f"{SCRIPT['driver']} will bring it and check your ID at the door."
     out = [first, second]
-    if state["public_url"]:
-        out.append(f"{state['public_url']}{path}")
+    if _link_base():
+        out.append(f"{_link_base()}{path}")
     return out
 
 
@@ -217,11 +239,12 @@ class _Connected:
 async def _reply(handle: str, text: str) -> None:
     from main import ChatRequest  # imported here: main imports this module
 
+    mid = _member_of(handle)
     thread = state["threads"].setdefault(handle, {"history": []})
     sent_first = thread.pop("sent_first", None)  # a text Nora sent first (weekly picks), so "1" or "2" makes sense
     if sent_first:
         text = f"(Earlier you texted them first: {sent_first}) {text}"
-    if state["public_url"]:
+    if _link_base():
         # Links aren't typed by Nora: show_products sends one tappable link (with photo) per pick.
         text = (
             "(Product links work by text: every show_products pick is followed by its own link with a photo. "
@@ -229,7 +252,7 @@ async def _reply(handle: str, text: str) -> None:
         )
     req = ChatRequest(
         history=_trimmed(thread["history"]),
-        message=text[:2000], channel="phone", cart=cart_store.lines(), account="member",
+        message=text[:2000], channel="phone", cart=cart_store.lines(mid), account="member", member_id=mid,
     )
     buf: list[str] = []
     picks: list[dict] = []  # sent right after Nora's next line, so the list follows her intro
@@ -256,7 +279,7 @@ async def _reply(handle: str, text: str) -> None:
             await flush()
             picks[:] = e["picks"]
         elif t == "cart":
-            cart_store.apply(e["op"], e["id"], e.get("qty", 0), source=SOURCE)  # the website sees it within a second
+            cart_store.apply(mid, e["op"], e["id"], e.get("qty", 0), source=SOURCE)  # the website sees it within a second
         elif t == "checkout" and e.get("pay"):
             order_plan = e
         elif t == "error":
@@ -265,8 +288,8 @@ async def _reply(handle: str, text: str) -> None:
         elif t == "done":
             await flush(final=True)
             thread["history"].extend(e["messages"])
-    if order_plan and cart_store.lines():
-        for line in _place_order(order_plan):
+    if order_plan and cart_store.lines(mid):
+        for line in _place_order(mid, order_plan):
             await _say(handle, line)
 
 
@@ -315,12 +338,16 @@ def start(turn: TurnFn) -> dict:
     _turn = turn
     _inbox = asyncio.Queue()
     state.update(active=True, replies=0, error=None, outbox=[])
-    if PROVIDER == "twilio" and not DRY_RUN:
-        if not twilio_sms.configured():
+    if WEBHOOK and not DRY_RUN:
+        if not WEBHOOK.configured():
             state["active"] = False
-            raise RuntimeError("Twilio isn't set up: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER are needed.")
+            raise RuntimeError(
+                "Twilio isn't set up: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER are needed."
+                if PROVIDER == "twilio" else
+                "Sendblue isn't set up: SENDBLUE_API_KEY_ID, SENDBLUE_API_SECRET and SENDBLUE_FROM_NUMBER are needed."
+            )
         if state["public_url"]:
-            twilio_sms.point_webhook(state["public_url"])
+            WEBHOOK.point_webhook(state["public_url"])
     elif not DRY_RUN:
         try:
             state["since_rowid"] = _latest_rowid()
@@ -360,11 +387,10 @@ async def send_weekly() -> dict:
     handles = state["registered"] or ALLOW
     if not handles:
         raise RuntimeError("No phone number is registered yet. Join with your mobile first.")
-    member = config.load("member.json")
-    picks = member.get("weekly_picks", [])
+    picks = shop.MEMBERS[shop.DEFAULT_MEMBER].get("weekly_picks", [])
     names = ", ".join(f"{i}. {shop.BY_ID[p['id']]['name']} (id {p['id']})" for i, p in enumerate(picks, 1))
     for handle in handles[-3:]:
-        await _say(handle, f"Hi {member['first']}, it's {config.load('persona.json')['name']}. Here are my picks for you this week:")
+        await _say(handle, f"Hi {shop.member(_member_of(handle))['first']}, it's {config.load('persona.json')['name']}. Here are my picks for you this week:")
         for b in _picks_bubbles(picks):
             await _say(handle, b)
         await _say(handle, 'Reply 1 or 2 and I\'ll add it to your cart. Or text "the usual" and I\'ll set up your last order.')
@@ -374,9 +400,9 @@ async def send_weekly() -> dict:
     return {"ok": True, "sent_to": len(handles[-3:])}
 
 
-def receive_twilio(handle: str, text: str) -> bool:
-    """A text that arrived on the Twilio webhook. Only allowed numbers reach Nora."""
-    if PROVIDER != "twilio" or not state["active"] or not _inbox or not text.strip():
+def receive_webhook(provider: str, handle: str, text: str) -> bool:
+    """A text that arrived on the Twilio or Sendblue webhook. Only allowed numbers reach Nora."""
+    if PROVIDER != provider or not state["active"] or not _inbox or not text.strip():
         return False
     if not _allowed(handle):
         log.info("ignored a text from %s (not registered)", handle)
@@ -399,8 +425,8 @@ def inject(handle: str, text: str) -> None:
 def status() -> dict:
     return {
         "active": state["active"], "dry_run": DRY_RUN, "provider": PROVIDER, "nora_number": NORA_NUMBER,
-        **({"twilio_inbound": twilio_sms.inbound} if PROVIDER == "twilio" else {}),
-        "allow": ALLOW, "registered": state["registered"], "public_url": state["public_url"],
+        **({"inbound": WEBHOOK.inbound} if WEBHOOK else {}),
+        "allow": ALLOW, "registered": state["registered"], "public_url": state["public_url"], "link_url": _link_base(),
         "replies": state["replies"], "max_replies": MAX_REPLIES, "threads": len(state["threads"]),
         "orders": state["orders"], "error": state["error"], **({"outbox": state["outbox"]} if DRY_RUN else {}),
     }

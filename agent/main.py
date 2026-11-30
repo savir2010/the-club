@@ -19,6 +19,7 @@ import config
 import shop
 import cart_store
 import sms_bridge
+import sendblue_sms
 import twilio_sms
 import edge_tts
 import verify
@@ -76,6 +77,8 @@ class ChatRequest(BaseModel):
     # Who is shopping. Guests can browse, chat and fill a cart; only members check out, and only
     # members can have Nora place an order for them.
     account: Literal["guest", "member"] = "guest"
+    # Which demo member is signed in (members.json); ignored for guests.
+    member_id: str | None = Field(default=None, max_length=40)
 
 
 def line(event: dict) -> str:
@@ -91,7 +94,8 @@ async def run_turn(req: ChatRequest, request: Request) -> AsyncIterator[str]:
         user_text = f"{VOICE_PREFIX} {(req.message or '').strip()}"
     else:
         user_text = (req.message or "").strip()
-    user_text = f"[account: {req.account}] {user_text}"
+    who = f"member, {shop.member(req.member_id)['first']}" if req.account == "member" else "guest"
+    user_text = f"[account: {who}] {user_text}"
     user_msg = {"role": "user", "content": user_text}
     cart: list[shop.Line] = [{"id": l.id, "qty": l.qty} for l in req.cart if l.id in shop.BY_ID]
     produced: list[dict] = [user_msg]  # everything new this turn; the app appends it to its history verbatim
@@ -146,7 +150,7 @@ async def run_turn(req: ChatRequest, request: Request) -> AsyncIterator[str]:
 
             results = []
             for tu in tool_uses:
-                out = run_tool(tu.name, tu.input, cart, emit, member=req.account == "member", phone=req.channel == "phone")
+                out = run_tool(tu.name, tu.input, cart, emit, member=req.account == "member", phone=req.channel == "phone", member_id=req.member_id)
                 results.append({"type": "tool_result", "tool_use_id": tu.id, "content": out.content, **({"is_error": True} if out.is_error else {})})
                 for e in pending:
                     yield line(e)
@@ -266,18 +270,18 @@ class CartPut(BaseModel):
 
 
 @app.get("/cart")
-async def cart_get(request: Request, since: int = 0):
-    """The member's shared cart. The site polls this so changes made by text appear right away."""
+async def cart_get(request: Request, since: int = 0, member: str = ""):
+    """A member's shared cart. The site polls this so changes made by text appear right away."""
     origin = request.headers.get("x-club-origin")
     if origin:
         sms_bridge.learn_public_url(origin)
-    return cart_store.since(since)
+    return cart_store.since(member, since)
 
 
 @app.put("/cart")
-async def cart_put(req: CartPut):
+async def cart_put(req: CartPut, member: str = ""):
     """The site's own changes (adds, quantity, Nora in the web chat)."""
-    v = cart_store.replace([l.model_dump() for l in req.lines], source="web")
+    v = cart_store.replace(member, [l.model_dump() for l in req.lines], source="web")
     return {"v": v}
 
 
@@ -311,8 +315,26 @@ async def sms_twilio(request: Request):
         log.warning("rejected a Twilio webhook with a bad signature (url %s)", url)
         return JSONResponse({"message": "Bad signature."}, status_code=403)
     sms_bridge.learn_public_url(request.headers.get("x-club-origin", ""))
-    sms_bridge.receive_twilio(params.get("From", ""), params.get("Body", ""))
+    sms_bridge.receive_webhook("twilio", params.get("From", ""), params.get("Body", ""))
     return Response(EMPTY_TWIML, media_type="text/xml")  # Nora replies separately, bubble by bubble
+
+
+@app.post("/sms/sendblue")
+async def sms_sendblue(request: Request, key: str = ""):
+    """Sendblue's webhook for incoming messages (NORA_SMS_PROVIDER=sendblue), passed on by the shop.
+    The ?key= in the URL we registered proves it was Sendblue."""
+    if not sendblue_sms.key_ok(key):
+        log.warning("rejected a Sendblue webhook with a bad key")
+        return JSONResponse({"message": "Bad key."}, status_code=403)
+    try:
+        m = json.loads(await request.body() or b"{}")
+    except ValueError:
+        return JSONResponse({"message": "Bad body."}, status_code=400)
+    # only one-to-one messages people send to Nora (not her own outbound echoes, not group chats)
+    if not m.get("is_outbound") and not m.get("group_id"):
+        sms_bridge.learn_public_url(request.headers.get("x-club-origin", ""))
+        sms_bridge.receive_webhook("sendblue", m.get("from_number") or m.get("number") or "", m.get("content") or "")
+    return {"ok": True}
 
 
 class VerifyRequest(BaseModel):

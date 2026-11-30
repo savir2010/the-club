@@ -6,13 +6,13 @@ import { useRouter } from "next/navigation";
 import { ArrowUp, Check, Mic, Minus, RotateCcw } from "lucide-react";
 import { CallRepButton } from "@/components/CallRepButton";
 import { sentenceSplitter, useVoice } from "./voice";
-import { MEMBER, PERSONA, bundleFor, byId, money } from "@/lib/data";
+import { PERSONA, bundleFor, byId, money } from "@/lib/data";
 import type { NoraEvent, Pick } from "@/lib/agent/events";
 import { NoraAvatar } from "@/components/brand";
 import { ProductArt } from "@/components/ProductArt";
 import { ProductPrice } from "./Price";
 import { useShop } from "./ShopState";
-import { useSession } from "@/lib/session";
+import { useSession, useMember } from "@/lib/session";
 import { bumpCart, flyToCart, press, reducedMotion, sleep } from "./motion";
 import { useNoraPointer } from "@/components/NoraPointer";
 
@@ -88,11 +88,14 @@ function StatusLine({ id, text }: { id: string; text: string }) {
 /* ---------------------------------------------------------------- window */
 
 export function NoraChat() {
+  const me = useMember();
   const { chatOpen, setChatOpen, lines, add, setQty, remove, setCartOpen } = useShop();
   const router = useRouter();
   const session = useSession();
   const memberRef = useRef(session.member);
   memberRef.current = session.member;
+  const memberIdRef = useRef(session.memberId);
+  memberIdRef.current = session.memberId;
   const end = useRef<HTMLLIElement>(null);
   const panel = useRef<HTMLElement>(null);
   const sendBtn = useRef<HTMLButtonElement>(null);
@@ -261,6 +264,7 @@ export function NoraChat() {
           ...input,
           cart: linesRef.current.map(({ id, qty }) => ({ id, qty })),
           account: memberRef.current ? "member" : "guest",
+          member_id: memberIdRef.current,
         }),
         signal: abort.current.signal,
       });
@@ -360,7 +364,7 @@ export function NoraChat() {
   // Her opening line is the same one the bubble over the launcher shows, so tapping it picks
   // up exactly where she left off. It goes into the transcript so the agent knows she said it.
   const greeting = session.member
-    ? `Hi ${MEMBER.first}, it's ${PERSONA.name}. Tell me what tonight looks like and I'll have the right thing at your door.`
+    ? `Hi ${me.first}, it's ${PERSONA.name}. Tell me what tonight looks like and I'll have the right thing at your door.`
     : `Hi, I'm ${PERSONA.name}. Tell me what tonight looks like and I'll help you find just the right thing.`;
   useEffect(() => {
     if (chatOpen && !busy && !started.current && history.current.length === 0) {

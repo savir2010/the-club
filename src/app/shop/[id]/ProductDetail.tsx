@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, IdCard, MapPin, MessageCircle, Repeat, Truck } from "lucide-react";
 import { BoxMeter } from "@/components/cart";
-import { MEMBER, PERSONA, PRODUCTS, SUBSCRIBE, byId, everyLabel, money, plateAlt, plateImage, subscribePrice, type Product } from "@/lib/data";
+import { PERSONA, PRODUCTS, SUBSCRIBE, byId, everyLabel, money, plateAlt, plateImage, subscribePrice, type Product } from "@/lib/data";
 import { arrives, isoIn, longDate, useSubscriptions } from "@/lib/subscriptions";
 import { ProductArt } from "@/components/ProductArt";
 import { Aurora } from "@/components/Aurora";
@@ -14,7 +14,7 @@ import { ProductCard } from "@/components/shop/ProductCard";
 import { Stars } from "@/components/shop/Stars";
 import { useShop } from "@/components/shop/ShopState";
 import { ClubSeal, ProductPrice } from "@/components/shop/Price";
-import { useSession } from "@/lib/session";
+import { useSession, useMember } from "@/lib/session";
 
 const ONSET: Record<Product["category"], string> = {
   Flower: "Felt within minutes when smoked or vaporized, and lasts one to three hours.",
@@ -252,6 +252,7 @@ function BuyOptions({
 }
 
 export function ProductDetail({ id }: { id: string }) {
+  const me = useMember();
   const p = byId(id);
   const router = useRouter();
   const { add, lines, setChatOpen } = useShop();
@@ -333,7 +334,7 @@ export function ProductDetail({ id }: { id: string }) {
             <div className="flex gap-3 text-[var(--color-muted)]">
               <MapPin size={16} strokeWidth={1.25} className="mt-0.5 shrink-0" aria-hidden />
               <dt className="sr-only">Address</dt>
-              <dd>{signedIn ? `Deliver to ${MEMBER.first}, Phoenix 85018` : "Delivering across Phoenix"}</dd>
+              <dd>{signedIn ? `Deliver to ${me.first}, Phoenix 85018` : "Delivering across Phoenix"}</dd>
             </div>
             <div className="flex gap-3 text-[var(--color-muted)]">
               <IdCard size={16} strokeWidth={1.25} className="mt-0.5 shrink-0" aria-hidden />

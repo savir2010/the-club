@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { MEMBER, money } from "@/lib/data";
+import { money } from "@/lib/data";
+import { useMember } from "@/lib/session";
 import { buildTrip, clock, COMPLIANCE, fallbackOrder, loadOrder, type Check, type Trip } from "@/lib/trip";
 import { Monogram } from "@/components/brand";
 import { SiteFooter } from "@/components/SiteChrome";
@@ -96,6 +97,7 @@ const tableWrap = "-mx-6 overflow-x-auto px-6 sm:mx-0 sm:px-0";
 const thead = "border-y border-[var(--color-hairline-strong)] bg-[var(--color-canvas)] print:bg-transparent";
 
 export function TripReport({ id }: { id: string }) {
+  const me = useMember();
   const [trip, setTrip] = useState<Trip | null>(null);
   const [saved, setSaved] = useState(true);
   useEffect(() => {
@@ -337,7 +339,7 @@ export function TripReport({ id }: { id: string }) {
           <Section n={4} title="Consumer order · copy attached to trip plan" k="order">
             <dl className="mb-6 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
               <Field k="Order no." v={order.id} mono />
-              <Field k="Consumer" v={`${MEMBER.first} ${MEMBER.last}`} />
+              <Field k="Consumer" v={`${me.first} ${me.last}`} />
               <Field k="Placed" v={stamp(new Date(order.placedAt))} mono />
               <Field k="Deliver to" v={route.to} />
             </dl>

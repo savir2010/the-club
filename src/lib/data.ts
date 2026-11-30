@@ -6,6 +6,7 @@
 import catalog from "../../agent/data/catalog.json";
 import bundles from "../../agent/data/bundles.json";
 import member from "../../agent/data/member.json";
+import membersFile from "../../agent/data/members.json";
 import persona from "../../agent/data/persona.json";
 import settings from "../../agent/data/settings.json";
 
@@ -81,7 +82,23 @@ export const unitPrice = (p: Product, qty: number) => {
   return b && qty >= b.min_qty ? b.price_each : p.member_price;
 };
 
-export const MEMBER = member;
+/** The demo member accounts (members.json), each on top of the base profile in member.json. */
+export const MEMBERS = membersFile.members.map((m) => ({ ...member, ...m }));
+export type Member = (typeof MEMBERS)[number];
+export const DEFAULT_MEMBER: Member = MEMBERS[0];
+export const memberById = (id?: string | null): Member => MEMBERS.find((m) => m.id === id) ?? DEFAULT_MEMBER;
+/** Demo sign-in: an account's email or mobile number, and its password. Checked in the browser only. */
+export function findMember(login: string, password: string): Member | null {
+  const l = login.trim().toLowerCase();
+  const digits = l.replace(/\D/g, "").slice(-10);
+  return (
+    MEMBERS.find(
+      (m) =>
+        (m.email.toLowerCase() === l || (digits.length === 10 && m.phone.replace(/\D/g, "").slice(-10) === digits)) &&
+        m.password === password,
+    ) ?? null
+  );
+}
 
 export const TAX_RATE = settings.tax_rate; // fixed demo rate
 /** Demo membership fees (the pitch shows real numbers; Copperstate sets them before launch). */

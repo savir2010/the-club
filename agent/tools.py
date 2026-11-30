@@ -211,7 +211,7 @@ def _missing(pid: str) -> Outcome:
     return Outcome(content=f"No product with id {pid}. Use search_catalog to find real ids.", is_error=True)
 
 
-def run_tool(name: str, raw: Any, cart: list[shop.Line], emit: Emit, member: bool = False, phone: bool = False) -> Outcome:
+def run_tool(name: str, raw: Any, cart: list[shop.Line], emit: Emit, member: bool = False, phone: bool = False, member_id: str | None = None) -> Outcome:
     """Runs one tool against this turn's cart. Mutates `cart`; sends UI events through `emit`.
     `member` is False for a guest: no profile, and no placing orders on their behalf.
     `phone` is True for a real text thread (sms_bridge): there is no page, so placing an order is instant."""
@@ -276,7 +276,7 @@ def run_tool(name: str, raw: Any, cart: list[shop.Line], emit: Emit, member: boo
         case "get_member_profile":
             if not member:
                 return Outcome(content="The shopper is a guest, not signed in. There is no profile; don't use a name or past orders.", is_error=True)
-            return _json(shop.member_profile())
+            return _json(shop.member_profile(member_id))
         case "get_bundles":
             return _json({"box": shop.box_offer(cart)})
         case "go_to_checkout":
