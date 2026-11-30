@@ -1,21 +1,73 @@
 """Each member's cart, shared by the website and that member's text thread.
 
-There is one cart per demo member (members.json), keyed by member id. The website polls it; the SMS bridge
-writes to it. Every change bumps a version and appends an event, so the site can show what
-changed and where it came from ("Added by text: ..."). Memory only; restarting clears it.
+There is one cart per demo member (members.json), keyed by member id. Every change bumps a
+version and appends an event, so the site can show what changed and where it came from
+("Added by text: ...").
+
+Where carts live:
+  - Upstash Redis when KV_REST_API_URL / KV_REST_API_TOKEN (or UPSTASH_REDIS_REST_URL / _TOKEN)
+    are set. Then the Nora on Vercel (which the website talks to) and the Nora on this Mac (which
+    answers texts) see the same carts.
+  - Otherwise in memory, which only works when the website and the texting bridge are the same
+    process (the local demo). Restarting clears it.
 """
+import json
+import logging
+import os
 import time
+import urllib.request
 from typing import Any
 
+import config  # noqa: F401  (loads .env files)
 import shop
 
-MAX_EVENTS = 200
+log = logging.getLogger("nora.cart")
 
-_carts: dict[str, dict[str, Any]] = {}
+MAX_EVENTS = 60
+KEY = "club:cart:"
+TTL_S = 60 * 60 * 24 * 14  # a cart nobody touches for two weeks is dropped
+
+REDIS_URL = (os.getenv("KV_REST_API_URL") or os.getenv("UPSTASH_REDIS_REST_URL") or "").rstrip("/")
+REDIS_TOKEN = os.getenv("KV_REST_API_TOKEN") or os.getenv("UPSTASH_REDIS_REST_TOKEN") or ""
+SHARED = bool(REDIS_URL and REDIS_TOKEN)
+
+_mem: dict[str, dict[str, Any]] = {}
 
 
-def _cart(mid: str | None) -> dict[str, Any]:
-    return _carts.setdefault(shop.member(mid)["id"], {"v": 0, "lines": [], "events": []})
+def _redis(*cmd: Any) -> Any:
+    req = urllib.request.Request(
+        REDIS_URL, data=json.dumps([str(c) for c in cmd]).encode(), method="POST",
+        headers={"Authorization": f"Bearer {REDIS_TOKEN}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return json.loads(r.read()).get("result")
+
+
+def _mid(mid: str | None) -> str:
+    return shop.member(mid)["id"]
+
+
+def _load(mid: str | None) -> dict[str, Any]:
+    m = _mid(mid)
+    if SHARED:
+        try:
+            raw = _redis("GET", KEY + m)
+            if raw:
+                return json.loads(raw)
+        except Exception as e:
+            log.warning("cart store unreachable: %s", e)
+        return {"v": 0, "lines": [], "events": []}
+    return _mem.setdefault(m, {"v": 0, "lines": [], "events": []})
+
+
+def _save(mid: str | None, state: dict[str, Any]) -> None:
+    if SHARED:
+        try:
+            _redis("SET", KEY + _mid(mid), json.dumps(state), "EX", TTL_S)
+        except Exception as e:
+            log.warning("cart store unreachable: %s", e)
+    else:
+        _mem[_mid(mid)] = state
 
 
 def _event(state: dict, source: str, kind: str, **data: Any) -> None:
@@ -25,24 +77,24 @@ def _event(state: dict, source: str, kind: str, **data: Any) -> None:
 
 
 def lines(mid: str | None) -> list[dict]:
-    state = _cart(mid)
-    return [dict(l) for l in state["lines"]]
+    return [dict(l) for l in _load(mid)["lines"]]
 
 
 def replace(mid: str | None, new_lines: list[dict], source: str) -> int:
     """The website sends its whole cart after a change it made itself."""
-    state = _cart(mid)
+    state = _load(mid)
     clean = [{"id": l["id"], "qty": int(l["qty"])} for l in new_lines if l.get("id") in shop.BY_ID and int(l.get("qty", 0)) > 0]
     if clean == state["lines"]:
         return state["v"]
     state["lines"] = clean
     _event(state, source, "sync")
+    _save(mid, state)
     return state["v"]
 
 
 def apply(mid: str | None, op: str, pid: str, qty: int, source: str) -> None:
     """One change from Nora (add / set / remove), mirrored from her tool calls."""
-    state = _cart(mid)
+    state = _load(mid)
     line = next((l for l in state["lines"] if l["id"] == pid), None)
     if op == "add":
         if line:
@@ -56,21 +108,25 @@ def apply(mid: str | None, op: str, pid: str, qty: int, source: str) -> None:
     else:
         return
     _event(state, source, op, id=pid, qty=qty)
+    _save(mid, state)
 
 
 def order_placed(mid: str | None, order: dict, source: str) -> None:
-    state = _cart(mid)
+    state = _load(mid)
     state["lines"] = []
     _event(state, source, "order", order=order)
+    _save(mid, state)
 
 
 def since(mid: str | None, v: int) -> dict:
-    state = _cart(mid)
-    return {"v": state["v"], "lines": lines(mid), "events": [e for e in state["events"] if e["v"] > v]}
+    state = _load(mid)
+    return {"v": state["v"], "lines": [dict(l) for l in state["lines"]], "events": [e for e in state["events"] if e["v"] > v]}
 
 
 def reset() -> None:
     """Empty every member's cart."""
-    for state in _carts.values():
+    for mid in shop.MEMBERS:
+        state = _load(mid)
         state["lines"] = []
         _event(state, "system", "reset")
+        _save(mid, state)

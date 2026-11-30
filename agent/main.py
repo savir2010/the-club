@@ -270,7 +270,7 @@ class CartPut(BaseModel):
 
 
 @app.get("/cart")
-async def cart_get(request: Request, since: int = 0, member: str = ""):
+def cart_get(request: Request, since: int = 0, member: str = ""):
     """A member's shared cart. The site polls this so changes made by text appear right away."""
     origin = request.headers.get("x-club-origin")
     if origin:
@@ -279,7 +279,7 @@ async def cart_get(request: Request, since: int = 0, member: str = ""):
 
 
 @app.put("/cart")
-async def cart_put(req: CartPut, member: str = ""):
+def cart_put(req: CartPut, member: str = ""):
     """The site's own changes (adds, quantity, Nora in the web chat)."""
     v = cart_store.replace(member, [l.model_dump() for l in req.lines], source="web")
     return {"v": v}
