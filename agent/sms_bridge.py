@@ -72,6 +72,7 @@ def _link_base() -> str:
     return LINK_URL or state["public_url"]
 
 
+_seen: set[str] = set()  # Sendblue message handles already handled (webhook and polling both deliver)
 _task: asyncio.Task | None = None
 _turn: TurnFn | None = None
 _inbox: asyncio.Queue | None = None
@@ -310,6 +311,21 @@ async def _loop() -> None:
             if not DRY_RUN and PROVIDER == "imessage":
                 for handle, msg in await asyncio.to_thread(_new_messages):
                     batch.setdefault(handle, []).append(msg)
+            if not DRY_RUN and PROVIDER == "sendblue":
+                try:
+                    fresh = await asyncio.to_thread(sendblue_sms.recent_inbound)
+                except Exception as ex:
+                    log.warning("couldn't check Sendblue for new messages: %s", ex)
+                    fresh = []
+                for m in reversed(fresh):  # oldest first
+                    if m["message_handle"] in _seen:
+                        continue
+                    _seen.add(m["message_handle"])
+                    handle, text = m.get("from_number") or m.get("number") or "", (m.get("content") or "").strip()
+                    if text and _allowed(handle):
+                        batch.setdefault(handle, []).append(text[:2000])
+                    elif text:
+                        log.warning("ignored a text from %s (not a member or registered)", handle)
             while _inbox and not _inbox.empty():
                 handle, msg = _inbox.get_nowait()
                 batch.setdefault(handle, []).append(msg)
@@ -321,7 +337,7 @@ async def _loop() -> None:
                 except Exception as ex:
                     log.exception("reply failed")
                     state["error"] = str(ex)
-            await asyncio.sleep(POLL_SECONDS)
+            await asyncio.sleep(3.0 if PROVIDER == "sendblue" else POLL_SECONDS)  # go easy on Sendblue's API
     except asyncio.CancelledError:
         pass
     except Exception as ex:
@@ -348,6 +364,12 @@ def start(turn: TurnFn) -> dict:
             )
         if state["public_url"]:
             WEBHOOK.point_webhook(state["public_url"])
+        if PROVIDER == "sendblue":
+            # only messages that arrive from now on; anything older is already history
+            try:
+                _seen.update(m["message_handle"] for m in sendblue_sms.recent_inbound(50))
+            except Exception as ex:
+                log.warning("couldn't read Sendblue's recent messages: %s", ex)
     elif not DRY_RUN:
         try:
             state["since_rowid"] = _latest_rowid()
@@ -400,10 +422,14 @@ async def send_weekly() -> dict:
     return {"ok": True, "sent_to": len(handles[-3:])}
 
 
-def receive_webhook(provider: str, handle: str, text: str) -> bool:
+def receive_webhook(provider: str, handle: str, text: str, message_id: str = "") -> bool:
     """A text that arrived on the Twilio or Sendblue webhook. Only allowed numbers reach Nora."""
     if PROVIDER != provider or not state["active"] or not _inbox or not text.strip():
         return False
+    if message_id:
+        if message_id in _seen:
+            return False
+        _seen.add(message_id)
     if not _allowed(handle):
         log.info("ignored a text from %s (not registered)", handle)
         return False

@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import config  # noqa: F401  (loads .env files)
@@ -71,6 +72,19 @@ def send(to: str, content: str) -> str:
     if r.get("status") in ("ERROR", "DECLINED") or r.get("error_message"):
         raise RuntimeError(f"Sendblue: {r.get('error_message') or r.get('status')}")
     return r.get("message_handle", "")
+
+
+def recent_inbound(limit: int = 25) -> list[dict]:
+    """The newest messages people sent to Nora's line, newest first (one-to-one only).
+    Polled as well as the webhook, because Sendblue doesn't always deliver the webhook."""
+    q = urllib.parse.urlencode({"limit": limit, "is_outbound": "false"})
+    r = _call(f"/api/v2/messages?{q}")
+    rows = r.get("data") if isinstance(r, dict) else r
+    return [
+        m for m in rows or []
+        if not m.get("is_outbound") and not m.get("group_id") and m.get("message_handle")
+        and (not FROM or m.get("to_number") in (FROM, None, "") or m.get("sendblue_number") == FROM)
+    ]
 
 
 def typing(to: str) -> None:
