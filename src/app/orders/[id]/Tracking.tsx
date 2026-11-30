@@ -115,7 +115,7 @@ export function Tracking({ id, initialTip = 5, slot, to }: { id: string; initial
         {/* Status steps */}
         <ol className="mt-10 grid grid-cols-4 gap-2" aria-label="Order status">
           {STEPS.map((s, i) => {
-            const done = i < step;
+            const done = i < step || (i === 3 && step === 3);
             const current = i === step;
             return (
               <li key={s} aria-current={current ? "step" : undefined}>
@@ -194,7 +194,7 @@ export function Tracking({ id, initialTip = 5, slot, to }: { id: string; initial
                 </div>
                 <div>
                   <dt className="text-[12px] text-[var(--color-muted)]">Vehicle</dt>
-                  <dd className="mt-1 text-[15px] leading-snug">{trip ? `${trip.vehicle.color} ${trip.vehicle.make} ${trip.vehicle.model}` : "…"}</dd>
+                  <dd className="mt-1 text-[15px] leading-snug">{live?.driver?.vehicle ?? (trip ? `${trip.vehicle.color} ${trip.vehicle.make} ${trip.vehicle.model}` : "…")}</dd>
                 </div>
               </dl>
               <p className="mt-5 flex items-start gap-2.5 rounded-none bg-[var(--color-canvas)] p-3.5 text-[14px]">
