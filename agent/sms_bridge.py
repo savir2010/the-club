@@ -27,6 +27,7 @@ from typing import Any, AsyncIterator, Callable
 from urllib.parse import quote
 
 import cart_store
+import orders
 import config
 import shop
 import sendblue_sms
@@ -208,13 +209,16 @@ def _place_order(mid: str, plan: dict) -> list[str]:
     cart = cart_store.lines(mid)
     view = shop.cart_view(cart)
     total = shop.money(view["subtotal"] * (1 + SETTINGS["tax_rate"]))
-    oid = f"CL-{20512 + state['orders']}"
+    oid = orders.new_id()
     state["orders"] += 1
     day = plan.get("day") or "Today"
     window = plan.get("window") or SETTINGS["delivery_slots"][day][-1]
     where = ADDRESSES.get(plan.get("address") or "home", ADDRESSES["home"])
     n = view["item_count"]
     path = f"/orders/{oid}?window={quote(f'{day} {window}')}&to={quote(where['label'])}"
+    if SOURCE == "sms":  # rehearsal orders never reach the delivery board
+        orders.add({"id": oid, "member": mid, "source": "sms", "day": day, "slot": window, "lines": cart,
+                    "address_label": where["label"], "address_line": where["line"], "total": total})
     cart_store.order_placed(
         mid,
         {"id": oid, "items": n, "total": total, "day": day, "window": window, "to": where["label"], "path": path},

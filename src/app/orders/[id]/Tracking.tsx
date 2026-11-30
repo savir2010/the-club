@@ -11,6 +11,8 @@ import { buildTrip, fallbackOrder, loadOrder, type Trip } from "@/lib/trip";
 
 const STEPS = ["Confirmed", "Packed", "Out for delivery", "Delivered"] as const;
 
+type LiveOrder = { id: string; status: "confirmed" | "packed" | "out" | "delivered" | "canceled"; driver: { name: string; vehicle?: string } | null };
+
 // Route through a fictional street grid, in map units (0–600 × 0–380)
 const ROUTE: [number, number][] = [
   [70, 300], [70, 230], [210, 230], [210, 150], [360, 150], [360, 90], [500, 90], [500, 140],
@@ -41,22 +43,52 @@ export function Tracking({ id, initialTip = 5, slot, to }: { id: string; initial
   // The trip report for this order (driver and vehicle are drawn at random per order).
   const [trip, setTrip] = useState<Trip | null>(null);
   useEffect(() => setTrip(buildTrip(loadOrder(id) ?? fallbackOrder(id))), [id]);
-  const driverFirst = trip ? trip.driver.name.split(" ")[0] : "Your driver";
-
-  // Scripted: Confirmed → Packed → Out for delivery, then the car moves
+  // Live: the Club team moves the order along in the admin (confirmed, packed, out, delivered) and
+  // assigns the driver; this page follows within a couple of seconds. Orders the Club doesn't have
+  // (an old link, the demo without the agent) play the scripted version instead.
+  const [live, setLive] = useState<LiveOrder | null | undefined>(undefined);
   useEffect(() => {
+    let stop = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const r = await fetch(`/api/orders/${encodeURIComponent(id)}`, { cache: "no-store" });
+        if (r.status === 404) return setLive((l) => (l === undefined ? null : l));
+        if (r.ok) setLive(await r.json());
+      } catch {}
+      if (!stop) timer = window.setTimeout(poll, 2000);
+    };
+    poll();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [id]);
+  const status = live?.status;
+  const driverFirst = (live?.driver?.name ?? trip?.driver.name ?? "Your driver").split(" ")[0];
+
+  // Scripted (no live order): Confirmed → Packed → Out for delivery, then the car moves
+  useEffect(() => {
+    if (live !== null) return;
     const a = setTimeout(() => setStep(1), 2500);
     const b = setTimeout(() => setStep(2), 5000);
     return () => {
       clearTimeout(a);
       clearTimeout(b);
     };
-  }, []);
+  }, [live]);
   useEffect(() => {
-    if (step < 2) return;
-    const iv = setInterval(() => setProgress((p) => Math.min(1, p + 0.01)), 400);
+    if (!status) return;
+    setStep(status === "packed" ? 1 : status === "out" ? 2 : status === "delivered" ? 3 : 0);
+    if (status === "delivered") setProgress(1);
+  }, [status]);
+  useEffect(() => {
+    if (step !== 2) return;
+    // live: the car stops just short of the door until the team marks it delivered
+    const cap = status ? 0.94 : 1;
+    const iv = setInterval(() => setProgress((p) => Math.min(cap, p + 0.01)), 400);
     return () => clearInterval(iv);
-  }, [step]);
+  }, [step, status]);
 
   const [x, y] = pointAt(progress);
   const eta = Math.max(1, Math.round(22 * (1 - progress)));
@@ -68,7 +100,15 @@ export function Tracking({ id, initialTip = 5, slot, to }: { id: string; initial
       <ShopHeader />
       <main className="container-club pt-12 pb-24">
         <h1 className="display text-[44px] sm:text-[52px]" aria-live="polite">
-          {step < 2 ? (step === 0 ? "Your order is confirmed" : "Your order is packed") : `Arriving in about ${eta} min`}
+          {status === "canceled"
+            ? "This order was canceled"
+            : step === 3
+              ? "Delivered. Enjoy."
+              : step < 2
+                ? step === 0
+                  ? "Your order is confirmed"
+                  : "Your order is packed"
+                : `Arriving in about ${eta} min`}
         </h1>
         <p className="tnum mt-3 text-[15px] text-[var(--color-muted)]">Order {id} · Delivering to {(ADDRESSES.find((x) => x.label === to) ?? ADDRESSES.find((x) => x.id === "home"))!.line.split(",")[0]}{slot ? ` · ${slot}` : ""}</p>
 
@@ -150,7 +190,7 @@ export function Tracking({ id, initialTip = 5, slot, to }: { id: string; initial
               <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-[var(--color-hairline)] pt-5">
                 <div>
                   <dt className="text-[12px] text-[var(--color-muted)]">{step < 2 && slot ? "Window" : "ETA"}</dt>
-                  <dd className={`num mt-1 leading-none ${step < 2 && slot ? "text-[18px]" : "text-[26px]"}`}>{step < 2 ? (slot ? slot.replace(/^Today /, "") : "7:40 PM") : `${eta} min`}</dd>
+                  <dd className={`num mt-1 leading-none ${step < 2 && slot ? "text-[18px]" : "text-[26px]"}`}>{step === 3 ? "Delivered" : step < 2 ? (slot ? slot.replace(/^Today /, "") : "7:40 PM") : `${eta} min`}</dd>
                 </div>
                 <div>
                   <dt className="text-[12px] text-[var(--color-muted)]">Vehicle</dt>

@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 import config
 import shop
 import call_log
+import orders
 import cart_store
 import sms_bridge
 import sendblue_sms
@@ -312,6 +313,33 @@ def calls_update(cid: str, req: CallUpdate):
     """The phone service reports how a call went."""
     c = call_log.update(cid, status=req.status, resolved=req.resolved)
     return c or JSONResponse({"message": "No such call."}, status_code=404)
+
+
+class OrderNew(BaseModel):
+    id: str = Field(default="", max_length=20)
+    member: str | None = Field(default=None, max_length=40)
+    day: str = Field(default="Today", max_length=20)
+    slot: str = Field(default="", max_length=40)
+    address_label: str = Field(default="", max_length=40)
+    address_line: str = Field(default="", max_length=200)
+    lines: list[CartLine] = Field(default_factory=list, max_length=60)
+    total: float = Field(default=0, ge=0, le=100000)
+
+
+@app.post("/orders")
+def orders_add(req: OrderNew):
+    """The website saves an order when a member places it, so the team can deliver it."""
+    o = orders.add({**req.model_dump(), "lines": [l.model_dump() for l in req.lines], "source": "web"})
+    return {"id": o["id"]}
+
+
+@app.get("/orders/{oid}")
+def orders_get(oid: str):
+    """A member's tracking page follows its order's delivery status."""
+    o = orders.get(oid)
+    if not o:
+        return JSONResponse({"message": "No such order."}, status_code=404)
+    return {k: o[k] for k in ("id", "status", "driver", "day", "slot", "address_label", "updated", "history")}
 
 
 class SmsInject(BaseModel):
