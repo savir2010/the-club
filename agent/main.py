@@ -333,7 +333,7 @@ async def sms_sendblue(request: Request, key: str = ""):
     # only one-to-one messages people send to Nora (not her own outbound echoes, not group chats)
     if not m.get("is_outbound") and not m.get("group_id"):
         sms_bridge.learn_public_url(request.headers.get("x-club-origin", ""))
-        sms_bridge.receive_webhook("sendblue", m.get("from_number") or m.get("number") or "", m.get("content") or "")
+        sms_bridge.receive_webhook("sendblue", m.get("from_number") or m.get("number") or "", m.get("content") or "", m.get("message_handle") or "")
     return {"ok": True}
 
 
