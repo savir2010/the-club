@@ -390,8 +390,22 @@ async def sms_sendblue(request: Request, key: str = ""):
     # only one-to-one messages people send to Nora (not her own outbound echoes, not group chats)
     if not m.get("is_outbound") and not m.get("group_id"):
         sms_bridge.learn_public_url(request.headers.get("x-club-origin", ""))
-        sms_bridge.receive_webhook("sendblue", m.get("from_number") or m.get("number") or "", m.get("content") or "", m.get("message_handle") or "")
+        handle, text, mid = m.get("from_number") or m.get("number") or "", m.get("content") or "", m.get("message_handle") or ""
+        if sms_bridge.HOSTED:
+            # the shop already told Sendblue "got it"; answer here, inside this request
+            await sms_bridge.handle_incoming(run_turn, handle, text, mid)
+        else:
+            sms_bridge.receive_webhook("sendblue", handle, text, mid)
     return {"ok": True}
+
+
+@app.post("/sms/poll")
+async def sms_poll(request: Request):
+    """Hosted: every 15 minutes, answer recent texts Sendblue never delivered to the webhook."""
+    if not sms_bridge.HOSTED:
+        return {"ok": True, "answered": 0, "note": "only used when hosted"}
+    sms_bridge.learn_public_url(request.headers.get("x-club-origin", ""))
+    return {"ok": True, "answered": await sms_bridge.catch_up(run_turn)}
 
 
 class VerifyRequest(BaseModel):

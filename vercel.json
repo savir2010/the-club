@@ -5,7 +5,12 @@
       "root": ".",
       "framework": "nextjs",
       "bindings": [
-        { "type": "service", "service": "agent", "format": "url", "env": "NORA_AGENT_URL" }
+        {
+          "type": "service",
+          "service": "agent",
+          "format": "url",
+          "env": "NORA_AGENT_URL"
+        }
       ]
     },
     "agent": {
@@ -15,6 +20,18 @@
     }
   },
   "rewrites": [
-    { "source": "/(.*)", "destination": { "service": "shop" } }
-  ]
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "shop"
+      }
+    }
+  ],
+  "schedules": {
+    "sendblue-catch-up": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/nora/sms/poll",
+      "requestMethod": "GET"
+    }
+  }
 }
