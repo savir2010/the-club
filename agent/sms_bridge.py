@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import re
 import subprocess
 from typing import Any, AsyncIterator, Callable
@@ -47,7 +48,11 @@ HOSTED = os.getenv("VERCEL") == "1" and _p == "sendblue"
 WEBHOOK = {"twilio": twilio_sms, "sendblue": sendblue_sms}.get(PROVIDER)  # providers that deliver by webhook
 # Shown on the site: "Text Nora at ...". With Twilio or Sendblue it's that service's number.
 NORA_NUMBER = (WEBHOOK.FROM if WEBHOOK else "") or os.getenv("NORA_SMS_NUMBER", "").strip()
-DRY_RUN = os.getenv("NORA_SMS_DRY_RUN", "") == "1"  # print replies instead of texting (for testing)
+DRY_RUN = os.getenv("NORA_SMS_DRY_RUN", "") == "1"
+# With Sendblue, the live site owns texting so it works whether or not this Mac is running.
+# A local agent only answers texts (and takes over Sendblue's webhook) when this is set.
+LOCAL_TEXTING = os.getenv("NORA_LOCAL_TEXTING", "") == "1"
+PROD_URL = f"https://{os.getenv('VERCEL_PROJECT_PRODUCTION_URL')}" if os.getenv("VERCEL_PROJECT_PRODUCTION_URL") else ""  # print replies instead of texting (for testing)
 # Cart changes from real texts are tagged "sms" and the website announces them. Rehearsal texts
 # (dry run) get a different tag so the website never shows a text that didn't really happen.
 SOURCE = "sms-rehearsal" if DRY_RUN else "sms"
@@ -151,10 +156,30 @@ def learn_public_url(origin: str) -> None:
     if os.getenv("NORA_PUBLIC_URL") or not origin.startswith("https://"):
         return
     state["public_url"] = origin
-    if HOSTED and os.getenv("VERCEL_ENV") != "production":
-        return  # previews don't take over Sendblue's webhook
-    if WEBHOOK and state["active"] and not DRY_RUN:
+    if WEBHOOK and state["active"] and not DRY_RUN and _may_own_webhook(origin):
+        if HOSTED and time.time() - _webhook_checked[0] > 60:
+            # an old deployment may have moved it; re-check with Sendblue about once a minute
+            _webhook_checked[0] = time.time()
+            sendblue_sms._registered = None
         WEBHOOK.point_webhook(origin)
+
+
+_webhook_checked = [0.0]
+
+
+def _may_own_webhook(origin: str) -> bool:
+    """Only the main domain may receive Sendblue's texts. Previews and per-deployment links sit
+    behind Vercel's login, so pointing Sendblue there silently drops every text."""
+    if HOSTED:
+        return os.getenv("VERCEL_ENV") == "production" and bool(PROD_URL) and origin.rstrip("/") == PROD_URL
+    return PROVIDER != "sendblue" or LOCAL_TEXTING
+
+
+def keep_webhook_on_main_domain() -> None:
+    """Hosted: put Sendblue back on the main domain if anything moved it (runs with the catch-up)."""
+    if HOSTED and PROD_URL and not DRY_RUN and sendblue_sms.configured():
+        sendblue_sms._registered = None  # re-check with Sendblue instead of trusting this instance's memory
+        sendblue_sms.point_webhook(PROD_URL)
 
 
 def _send(handle: str, text: str) -> None:
@@ -405,6 +430,11 @@ def start(turn: TurnFn) -> dict:
     stop()
     _turn = turn
     _inbox = asyncio.Queue()
+    if PROVIDER == "sendblue" and not HOSTED and not LOCAL_TEXTING:
+        raise RuntimeError(
+            "Texting runs on the live site, so it works even when this Mac is off. "
+            "Set NORA_LOCAL_TEXTING=1 to answer texts from this Mac instead."
+        )
     state.update(active=True, replies=0, error=None, outbox=[])
     if WEBHOOK and not DRY_RUN:
         if not WEBHOOK.configured():
@@ -511,6 +541,10 @@ async def catch_up(turn: TurnFn, max_age_s: int = 30 * 60) -> int:
     """Hosted: answer recent texts Sendblue never delivered to the webhook (runs every 15 minutes)."""
     import datetime as dt
 
+    try:
+        keep_webhook_on_main_domain()
+    except Exception as ex:
+        log.warning("couldn't check Sendblue's webhook: %s", ex)
     now = dt.datetime.now(dt.timezone.utc)
     n = 0
     for m in reversed(sendblue_sms.recent_inbound(25)):
