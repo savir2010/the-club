@@ -3,7 +3,9 @@
 // or her Sendblue number (sendblue).
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 300; // Nora answers a text after Sendblue has its "OK"
 
+import { after } from "next/server";
 import { agentFetch } from "@/lib/agent/upstream";
 
 const json = { "Content-Type": "application/json", "Cache-Control": "no-store" };
@@ -42,19 +44,25 @@ async function twilio(req: Request) {
   }
 }
 
-/** Sendblue's webhook for messages to Nora's Sendblue number. The agent checks the ?key=. */
+/**
+ * Sendblue's webhook for messages to Nora's Sendblue number. Sendblue gets "OK" straight away (it
+ * waits 45 s at most and would send the text again), and Nora answers after the response, in this
+ * same function. The agent checks the ?key= and that each text is answered only once.
+ */
 async function sendblue(req: Request) {
-  try {
-    const key = new URL(req.url).searchParams.get("key") ?? "";
-    const r = await agentFetch(`/sms/sendblue?key=${encodeURIComponent(key)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-club-origin": origin(req) },
-      body: await req.text(),
-    });
-    return new Response(r.body, { status: r.status, headers: json });
-  } catch {
-    return Response.json({ message: "The concierge service isn't running." }, { status: 502 });
-  }
+  const key = new URL(req.url).searchParams.get("key") ?? "";
+  const body = await req.text();
+  const from = origin(req);
+  after(async () => {
+    try {
+      await agentFetch(`/sms/sendblue?key=${encodeURIComponent(key)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-club-origin": from },
+        body,
+      });
+    } catch {}
+  });
+  return Response.json({ ok: true }, { headers: json });
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ action: string }> }) {

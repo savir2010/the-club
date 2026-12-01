@@ -27,6 +27,7 @@ from typing import Any, AsyncIterator, Callable
 from urllib.parse import quote
 
 import cart_store
+import kv
 import orders
 import config
 import shop
@@ -39,6 +40,10 @@ log = logging.getLogger("nora.sms")
 ALLOW = [n.strip() for n in os.getenv("NORA_SMS_ALLOW", "").split(",") if n.strip()]
 _p = os.getenv("NORA_SMS_PROVIDER", "").strip().lower()
 PROVIDER = _p if _p in ("twilio", "sendblue") else "imessage"
+# Hosted on Vercel with Sendblue: no loop and no Mac. Each text arrives on the webhook (or the
+# every-15-minutes catch-up) and is answered in that request; conversations, registered numbers and
+# "already answered" markers live in the shared store, so every instance sees the same threads.
+HOSTED = os.getenv("VERCEL") == "1" and _p == "sendblue"
 WEBHOOK = {"twilio": twilio_sms, "sendblue": sendblue_sms}.get(PROVIDER)  # providers that deliver by webhook
 # Shown on the site: "Text Nora at ...". With Twilio or Sendblue it's that service's number.
 NORA_NUMBER = (WEBHOOK.FROM if WEBHOOK else "") or os.getenv("NORA_SMS_NUMBER", "").strip()
@@ -83,8 +88,33 @@ def _digits(n: str) -> str:
     return re.sub(r"\D", "", n)[-10:]
 
 
+REG_KEY = "club:sms:registered"
+THREAD_KEY = "club:sms:thread:"
+THREAD_TTL = 60 * 60 * 24 * 14
+
+
+def _registered() -> list[str]:
+    return (kv.get(REG_KEY) or []) if HOSTED else state["registered"]
+
+
+def _tkey(handle: str) -> str:
+    return THREAD_KEY + (_digits(handle) or handle.lower())
+
+
+def _load_thread(handle: str) -> dict:
+    if HOSTED:
+        return kv.get(_tkey(handle)) or {"history": []}
+    return state["threads"].setdefault(handle, {"history": []})
+
+
+def _save_thread(handle: str, thread: dict) -> None:
+    if HOSTED:
+        thread["history"] = _trimmed(thread["history"], 120)  # the store keeps values small
+        kv.put(_tkey(handle), thread, THREAD_TTL)
+
+
 def _allowed_list() -> list[str]:
-    return [*(m["phone"] for m in shop.MEMBERS.values() if m.get("phone")), *ALLOW, *state["registered"]]
+    return [*(m["phone"] for m in shop.MEMBERS.values() if m.get("phone")), *ALLOW, *_registered()]
 
 
 def _member_of(handle: str) -> str:
@@ -105,9 +135,12 @@ def register(phone: str) -> dict:
     if len(d) != 10:
         raise ValueError("Enter a 10-digit US mobile number.")
     if d not in {_digits(a) for a in _allowed_list() if "@" not in a}:
-        if len(state["registered"]) >= MAX_REGISTERED:
-            state["registered"].pop(0)
-        state["registered"].append(f"+1{d}")
+        reg = _registered()
+        if len(reg) >= MAX_REGISTERED:
+            reg.pop(0)
+        reg.append(f"+1{d}")
+        if HOSTED:
+            kv.put(REG_KEY, reg, 60 * 60 * 24 * 90)
         log.warning("registered %s to text Nora", f"+1{d}")
     return status()
 
@@ -118,6 +151,8 @@ def learn_public_url(origin: str) -> None:
     if os.getenv("NORA_PUBLIC_URL") or not origin.startswith("https://"):
         return
     state["public_url"] = origin
+    if HOSTED and os.getenv("VERCEL_ENV") != "production":
+        return  # previews don't take over Sendblue's webhook
     if WEBHOOK and state["active"] and not DRY_RUN:
         WEBHOOK.point_webhook(origin)
 
@@ -245,7 +280,7 @@ async def _reply(handle: str, text: str) -> None:
     from main import ChatRequest  # imported here: main imports this module
 
     mid = _member_of(handle)
-    thread = state["threads"].setdefault(handle, {"history": []})
+    thread = _load_thread(handle)
     sent_first = thread.pop("sent_first", None)  # a text Nora sent first (weekly picks), so "1" or "2" makes sense
     if sent_first:
         text = f"(Earlier you texted them first: {sent_first}) {text}"
@@ -293,12 +328,25 @@ async def _reply(handle: str, text: str) -> None:
         elif t == "done":
             await flush(final=True)
             thread["history"].extend(e["messages"])
+            _save_thread(handle, thread)
     if order_plan and cart_store.lines(mid):
         for line in _place_order(mid, order_plan):
             await _say(handle, line)
 
 
+DAILY_REPLIES = int(os.getenv("NORA_SMS_DAILY_REPLIES", "200"))  # hosted: per number per day
+
+
 async def _handle(handle: str, texts: list[str]) -> None:
+    if HOSTED:
+        import time
+        n = kv.incr(f"club:sms:replies:{time.strftime('%Y%m%d')}:{_digits(handle)}", 60 * 60 * 36)
+        if n > DAILY_REPLIES:
+            if n == DAILY_REPLIES + 1:
+                await _say(handle, "I'm going to pause here for today. Thanks for chatting with me!")
+            return
+        await _reply(handle, "\n".join(texts))
+        return
     if state["replies"] >= MAX_REPLIES:
         if state["active"]:
             await _say(handle, "I'm going to pause here for now. Thanks for chatting with me!")
@@ -410,7 +458,7 @@ async def send_weekly() -> dict:
     """Nora texts this week's picks to every registered number (the Friday routine, on demand)."""
     if not state["active"]:
         raise RuntimeError("Texting isn't on.")
-    handles = state["registered"] or ALLOW
+    handles = _registered() or ALLOW
     if not handles:
         raise RuntimeError("No phone number is registered yet. Join with your mobile first.")
     picks = shop.MEMBERS[shop.DEFAULT_MEMBER].get("weekly_picks", [])
@@ -420,10 +468,61 @@ async def send_weekly() -> dict:
         for b in _picks_bubbles(picks):
             await _say(handle, b)
         await _say(handle, 'Reply 1 or 2 and I\'ll add it to your cart. Or text "the usual" and I\'ll set up your last order.')
-        state["threads"].setdefault(handle, {"history": []})["sent_first"] = (
-            f"this week's picks, numbered {names}; and an offer to set up the usual."
-        )
+        thread = _load_thread(handle)
+        thread["sent_first"] = f"this week's picks, numbered {names}; and an offer to set up the usual."
+        _save_thread(handle, thread)
     return {"ok": True, "sent_to": len(handles[-3:])}
+
+
+async def handle_incoming(turn: TurnFn, handle: str, text: str, message_id: str = "") -> bool:
+    """Hosted: answer one incoming text in this request. Each text is answered once (webhook and
+    catch-up both mark it), and texts that arrive while Nora is answering the same person are
+    queued and answered together by whoever holds that person's lock."""
+    global _turn
+    _turn = turn
+    text = (text or "").strip()
+    if not text or not handle:
+        return False
+    if message_id and not kv.claim(f"club:sms:seen:{message_id}", 60 * 60 * 24 * 3):
+        return False  # already answered (the other path got it first)
+    if not _allowed(handle):
+        log.info("ignored a text from %s (not a member or registered)", handle)
+        return False
+    who = _digits(handle) or handle.lower()
+    inbox, lock = f"club:sms:inbox:{who}", f"club:sms:lock:{who}"
+    kv.push(inbox, text[:2000], 600)
+    while kv.claim(lock, 240):
+        try:
+            while texts := kv.pop_all(inbox):
+                log.info("from %s: %s", handle, " / ".join(texts))
+                try:
+                    await _handle(handle, texts)
+                except Exception as ex:
+                    log.exception("reply failed")
+                    state["error"] = str(ex)
+        finally:
+            kv.delete(lock)
+        if not kv.length(inbox):  # one that slipped in as the lock was released
+            break
+    return True
+
+
+async def catch_up(turn: TurnFn, max_age_s: int = 30 * 60) -> int:
+    """Hosted: answer recent texts Sendblue never delivered to the webhook (runs every 15 minutes)."""
+    import datetime as dt
+
+    now = dt.datetime.now(dt.timezone.utc)
+    n = 0
+    for m in reversed(sendblue_sms.recent_inbound(25)):
+        try:
+            sent = dt.datetime.fromisoformat(m["date_sent"].replace("Z", "+00:00"))
+        except Exception:
+            continue
+        if (now - sent).total_seconds() > max_age_s:
+            continue
+        if await handle_incoming(turn, m.get("from_number") or m.get("number") or "", m.get("content") or "", m["message_handle"]):
+            n += 1
+    return n
 
 
 def receive_webhook(provider: str, handle: str, text: str, message_id: str = "") -> bool:
@@ -452,11 +551,15 @@ def inject(handle: str, text: str) -> None:
     _inbox.put_nowait((handle, text))
 
 
+if HOSTED:
+    state["active"] = sendblue_sms.configured() and not DRY_RUN
+
+
 def status() -> dict:
     return {
         "active": state["active"], "dry_run": DRY_RUN, "provider": PROVIDER, "nora_number": NORA_NUMBER,
         **({"inbound": WEBHOOK.inbound} if WEBHOOK else {}),
-        "allow": ALLOW, "registered": state["registered"], "public_url": state["public_url"], "link_url": _link_base(),
+        "allow": ALLOW, "registered": _registered(), "hosted": HOSTED, "public_url": state["public_url"], "link_url": _link_base(),
         "replies": state["replies"], "max_replies": MAX_REPLIES, "threads": len(state["threads"]),
         "orders": state["orders"], "error": state["error"], **({"outbox": state["outbox"]} if DRY_RUN else {}),
     }

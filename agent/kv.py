@@ -51,3 +51,95 @@ def put(key: str, value: Any, ttl_s: int | None = None) -> None:
         _redis("SET", key, raw, *(["EX", ttl_s] if ttl_s else []))
     except Exception as e:
         log.warning("shared store unreachable: %s", e)
+
+
+# --- small primitives for the hosted texting bridge (one reply per text, one writer per thread) ---
+
+_mem_lists: dict[str, list[str]] = {}
+_mem_exp: dict[str, float] = {}
+
+
+def _alive(key: str) -> bool:
+    import time
+    exp = _mem_exp.get(key)
+    if exp is not None and exp < time.time():
+        _mem.pop(key, None)
+        _mem_exp.pop(key, None)
+        return False
+    return key in _mem
+
+
+def claim(key: str, ttl_s: int) -> bool:
+    """Set `key` only if it doesn't exist yet (SET NX EX). True when this caller got it."""
+    if not SHARED:
+        import time
+        if _alive(key):
+            return False
+        _mem[key] = "1"
+        _mem_exp[key] = time.time() + ttl_s
+        return True
+    try:
+        return _redis("SET", key, "1", "NX", "EX", ttl_s) == "OK"
+    except Exception as e:
+        log.warning("shared store unreachable: %s", e)
+        return True  # better a rare double reply than a lost text
+
+
+def delete(key: str) -> None:
+    if not SHARED:
+        _mem.pop(key, None)
+        _mem_exp.pop(key, None)
+        _mem_lists.pop(key, None)
+        return
+    try:
+        _redis("DEL", key)
+    except Exception as e:
+        log.warning("shared store unreachable: %s", e)
+
+
+def push(key: str, value: Any, ttl_s: int) -> None:
+    raw = json.dumps(value)
+    if not SHARED:
+        _mem_lists.setdefault(key, []).append(raw)
+        return
+    try:
+        _redis("RPUSH", key, raw)
+        _redis("EXPIRE", key, ttl_s)
+    except Exception as e:
+        log.warning("shared store unreachable: %s", e)
+
+
+def pop_all(key: str, limit: int = 50) -> list[Any]:
+    """Take everything queued at `key`, oldest first."""
+    if not SHARED:
+        items, _mem_lists[key] = _mem_lists.get(key, [])[:limit], _mem_lists.get(key, [])[limit:]
+        return [json.loads(x) for x in items]
+    try:
+        raw = _redis("LPOP", key, limit) or []
+        return [json.loads(x) for x in (raw if isinstance(raw, list) else [raw])]
+    except Exception as e:
+        log.warning("shared store unreachable: %s", e)
+        return []
+
+
+def length(key: str) -> int:
+    if not SHARED:
+        return len(_mem_lists.get(key, []))
+    try:
+        return int(_redis("LLEN", key) or 0)
+    except Exception:
+        return 0
+
+
+def incr(key: str, ttl_s: int) -> int:
+    if not SHARED:
+        n = int(_mem.get(key, "0")) + 1
+        _mem[key] = str(n)
+        return n
+    try:
+        n = int(_redis("INCR", key))
+        if n == 1:
+            _redis("EXPIRE", key, ttl_s)
+        return n
+    except Exception:
+        return 0
