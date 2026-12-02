@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, ChevronLeft, Landmark, Lock, MapPin, Repeat } from "lucide-react";
-import { ADDRESSES, DELIVERY_SLOTS, PERSONA, SUBSCRIBE, TAX_RATE, byId, everyLabel, money, subscribePct } from "@/lib/data";
+import { ADDRESSES, DELIVERY_SLOTS, PERSONA, SUBSCRIBE, TAX_RATE, byId, everyLabel, limitProblem, money, subscribePct } from "@/lib/data";
 import { isoIn, longDate, useSubscriptions } from "@/lib/subscriptions";
 import { newOrderId, saveOrder } from "@/lib/trip";
 import { Monogram, NoraAvatar, Wordmark } from "@/components/brand";
@@ -148,6 +148,8 @@ export default function Checkout() {
     if (SUBSCRIBE.weeks.includes(w)) setSubWeeks(w);
   }, []);
   const [placing, setPlacing] = useState(false);
+  const [checking, setChecking] = useState(false); // Arizona purchase-limit check before placing
+  const [limitError, setLimitError] = useState<string | null>(null);
   const [address, setAddress] = useState(ADDRESSES[0].id); // last used
   const [nora, setNora] = useState<string | null>(null); // banner while Nora is checking out
   const stopped = useRef(false);
@@ -545,6 +547,17 @@ export default function Checkout() {
                 disabled={placing || lines.length === 0}
                 onClick={() => {
                   setPlacing(true);
+                  setChecking(true);
+                  setLimitError(null);
+                  // demo: a beat "with the state", then the Club's own Arizona limit rule
+                  window.setTimeout(() => {
+                  setChecking(false);
+                  const problem = limitProblem(lines);
+                  if (problem) {
+                    setPlacing(false);
+                    setLimitError(`I couldn’t place the order. ${problem} Remove something from your cart and try again.`);
+                    return;
+                  }
                   if (subWeeks) subs.add(lines.map((l) => ({ id: l.id, qty: l.qty })), subWeeks, isoIn(subWeeks * 7));
                   const where = ADDRESSES.find((a) => a.id === address)?.label ?? "";
                   // Each order gets its own id and a saved snapshot; the delivery trip report is built from it.
@@ -578,17 +591,28 @@ export default function Checkout() {
                     keepalive: true,
                   }).catch(() => {});
                   setTimeout(() => router.push(`/orders/${id}?tip=${tipAmt.toFixed(2)}&window=${encodeURIComponent(`${day} ${slot}`)}&to=${encodeURIComponent(where)}`), 700);
+                  }, 1800);
                 }}
               >
                 {placing ? (
                   <>
                     <span className="size-4 animate-spin rounded-full border-2 border-[var(--color-ink)]/30 border-t-[var(--color-ink)]" aria-hidden />
-                    Placing order…
+                    {checking ? "Checking with Arizona DHS…" : "Placing order…"}
                   </>
                 ) : (
                   "Place order"
                 )}
               </button>
+              {checking && (
+                <p className="mt-3 text-center text-[13px] text-[var(--color-muted)]" aria-live="polite">
+                  Checking your order with the Arizona Department of Health Services…
+                </p>
+              )}
+              {limitError && (
+                <p role="alert" className="mt-3 border border-[var(--color-clay)]/35 bg-[var(--color-clay)]/[0.06] px-4 py-3 text-[14px] leading-snug text-[var(--color-clay)]">
+                  {limitError}
+                </p>
+              )}
               <p className="mt-4 text-center text-[13px] text-[var(--color-muted)]">Your driver will check your ID at the door.</p>
             </div>
           </aside>

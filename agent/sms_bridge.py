@@ -355,6 +355,21 @@ async def _reply(handle: str, text: str) -> None:
             thread["history"].extend(e["messages"])
             _save_thread(handle, thread)
     if order_plan and cart_store.lines(mid):
+        await _say(handle, "Checking your order with the Arizona Department of Health Services…")
+        await asyncio.sleep(2)  # a beat, as if the state is answering (demo: the check is the Club's own rule)
+        cart = cart_store.lines(mid)
+        problem = shop.limit_problem(cart)
+        if problem:
+            msg = f"I couldn't place the order. {problem} {shop.limit_fix(cart)}"
+            await _say(handle, msg)
+            thread = _load_thread(handle)
+            thread["sent_first"] = (
+                f"after your last reply, Arizona's purchase-limit check failed, so the order was NOT placed and the cart "
+                f"is unchanged. You texted: \"{msg}\" Help them get under the limit, then place it again"
+            )
+            _save_thread(handle, thread)
+            return
+        await _say(handle, "All clear.")
         for line in _place_order(mid, order_plan):
             await _say(handle, line)
 

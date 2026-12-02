@@ -130,21 +130,41 @@ def _grams(p: dict, qty: int) -> float:
     return float(single[1]) * qty if single else 0.0
 
 
-def limit_problem(cart: list[Line]) -> str | None:
-    flower = concentrate = 0.0
+def _limit_grams(cart: list[Line]) -> tuple[float, float]:
+    """(total grams toward the ounce, grams of concentrate and vape oil)."""
+    total = concentrate = 0.0
     for line in cart:
         p = BY_ID.get(line["id"])
-        if not p:
+        if not p or p["category"] not in ("Flower", "Pre-rolls", "Concentrates", "Vapes"):
             continue
-        if p["category"] in ("Flower", "Pre-rolls"):
-            flower += _grams(p, line["qty"])
+        g = _grams(p, line["qty"])
+        total += g
         if p["category"] in ("Concentrates", "Vapes"):
-            concentrate += _grams(p, line["qty"])
-    if flower > LIMITS["flower_grams"]:
-        return f"This order has {money(flower)} g of flower; the per-order limit is {LIMITS['flower_grams']} g."
+            concentrate += g
+    return total, concentrate
+
+
+def _g(x: float) -> str:
+    return f"{x:g}"
+
+
+def limit_problem(cart: list[Line]) -> str | None:
+    """Arizona adult-use limit: 1 oz in total, no more than 5 g of it concentrate. None when it passes."""
+    total, concentrate = _limit_grams(cart)
     if concentrate > LIMITS["concentrate_grams"]:
-        return f"This order has {money(concentrate)} g of concentrate and vape oil; the per-order limit is {LIMITS['concentrate_grams']} g."
+        return (f"It has {_g(concentrate)} g of concentrate and vape oil, and Arizona allows "
+                f"{_g(LIMITS['concentrate_grams'])} g per order.")
+    if total > LIMITS["total_grams"]:
+        return f"It comes to {_g(total)} g, and Arizona allows 1 ounce ({_g(LIMITS['total_grams'])} g) per order."
     return None
+
+
+def limit_fix(cart: list[Line]) -> str:
+    """One short offer to get the order under the limit."""
+    _, concentrate = _limit_grams(cart)
+    if concentrate > LIMITS["concentrate_grams"]:
+        return "Want me to swap a vape for some flower?"
+    return "Want me to take something off?"
 
 
 def member_profile(mid: str | None = None) -> dict:

@@ -283,8 +283,8 @@ def run_tool(name: str, raw: Any, cart: list[shop.Line], emit: Emit, member: boo
             if not cart:
                 return Outcome(content="The cart is empty. Add something first.", is_error=True)
             problem = shop.limit_problem(cart)
-            if problem:
-                return Outcome(content=f"Checkout blocked: {problem} Ask the member what to remove.", is_error=True)
+            if problem and not (phone and a.get("place_order")):  # by text, the state check runs after your reply
+                return Outcome(content=f"Checkout blocked by Arizona's purchase limit: {problem} Ask the member what to remove.", is_error=True)
             day = a.get("delivery_day") or ("Today" if a.get("delivery_window") in SLOTS["Today"] else None)
             if not day and a.get("delivery_window"):
                 day = next((d for d, ws in SLOTS.items() if a["delivery_window"] in ws), None)
@@ -310,8 +310,11 @@ def run_tool(name: str, raw: Any, cart: list[shop.Line], emit: Emit, member: boo
                     "Tell them that in one short line" + (" and that you can't place it for them until they're a member." if wanted_pay else ".")
                 )
             elif plan["pay"] and phone:
-                note = ("The order is placed. A confirmation text with the order number, total, window, address and driver "
-                        "goes out automatically right after your reply, so reply with one short, warm line and no details.")
+                note = ("Right after your reply, the order goes through Arizona's purchase-limit check (the member sees "
+                        "'Checking your order with the Arizona Department of Health Services'). If it passes, it's placed and "
+                        "a confirmation text with the order number, total, window, address and driver goes out automatically; "
+                        "if not, they're told it couldn't be placed. Reply with one short, warm line (like 'Placing it now.') "
+                        "and no details.")
             elif plan["pay"]:
                 note = "You'll fill in checkout with your cursor and place the order."
             else:

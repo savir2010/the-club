@@ -9,6 +9,7 @@ import member from "../../agent/data/member.json";
 import membersFile from "../../agent/data/members.json";
 import persona from "../../agent/data/persona.json";
 import settings from "../../agent/data/settings.json";
+import limits from "../../agent/data/limits.json";
 
 export type Category =
   | "Flower"
@@ -112,6 +113,33 @@ export const MEMBER_SAVE_PCT = Math.round(
 );
 /** The Box: any `size` items in one order take `pct` off the member subtotal (mix and match). */
 export const BOX = settings.box as { size: number; pct: number };
+
+/** Grams a line counts toward Arizona's limit, from its format ("14 × 0.5 g pre-rolls", "3.5 g (1/8 oz)"). */
+function limitGrams(p: Product, qty: number) {
+  const pack = p.format.match(/(\d+)\s*×\s*([\d.]+)\s*g/);
+  if (pack) return Number(pack[1]) * Number(pack[2]) * qty;
+  const one = p.format.match(/([\d.]+)\s*g\b/);
+  return one ? Number(one[1]) * qty : 0;
+}
+
+/** Arizona adult-use (21+) limit per order: 1 oz in total, no more than 5 g of it concentrate
+ *  (vapes count as concentrate). Null when the order passes. Same rule as the agent's shop.limit_problem. */
+export function limitProblem(lines: { id: string; qty: number }[]): string | null {
+  let total = 0;
+  let conc = 0;
+  for (const l of lines) {
+    const p = byId(l.id);
+    if (!p || !["Flower", "Pre-rolls", "Concentrates", "Vapes"].includes(p.category)) continue;
+    const g = limitGrams(p, l.qty);
+    total += g;
+    if (p.category === "Concentrates" || p.category === "Vapes") conc += g;
+  }
+  const n = (x: number) => String(Math.round(x * 100) / 100);
+  if (conc > limits.concentrate_grams)
+    return `It has ${n(conc)} g of concentrate and vape oil, and Arizona allows ${limits.concentrate_grams} g per order.`;
+  if (total > limits.total_grams) return `It comes to ${n(total)} g, and Arizona allows 1 ounce (${limits.total_grams} g) per order.`;
+  return null;
+}
 /** Box discount on a member subtotal, rounded to the cent; zero until the cart holds a full box. */
 export const boxDiscount = (count: number, memberSubtotal: number) =>
   count >= BOX.size ? Math.round(memberSubtotal * BOX.pct) / 100 : 0;
