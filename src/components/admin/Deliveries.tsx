@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Check, MapPin, MessageCircle, Monitor, Package, Truck, X } from "lucide-react";
+import { Check, Headset, MapPin, MessageCircle, MessageSquareOff, Monitor, Package, Truck, X } from "lucide-react";
 import { byId, money } from "@/lib/data";
 import { ago, fullName, isToday, itemCount, useAdmin, type Order, type OrderStatus } from "./data";
 import { Avatar, Empty, ORDER_LABEL, PageHeader } from "./ui";
@@ -15,13 +15,21 @@ const COLUMNS: { s: OrderStatus; hint: string }[] = [
 ];
 const NEXT: Partial<Record<OrderStatus, { to: OrderStatus; label: string; Icon: typeof Check }>> = {
   confirmed: { to: "packed", label: "Mark packed", Icon: Package },
-  packed: { to: "out", label: "Send out", Icon: Truck },
+  packed: { to: "out", label: "Start delivery", Icon: Truck },
   out: { to: "delivered", label: "Mark delivered", Icon: Check },
+};
+
+const STEP_TEXT: Partial<Record<OrderStatus, string>> = {
+  packed: "packed",
+  out: "out for delivery",
+  delivered: "delivered",
+  canceled: "canceled",
 };
 
 export function Deliveries() {
   const { data } = useAdmin();
   const [showOld, setShowOld] = useState(false);
+  const [notify, setNotify] = useState(true); // Nora texts the member at each step
   if (!data) return null;
   // the board: everything still moving, plus today's deliveries; older ones on request
   const board = data.orders.filter((o) => o.status !== "canceled" && (o.status !== "delivered" || showOld || isToday(o.updated)));
@@ -31,8 +39,12 @@ export function Deliveries() {
     <>
       <PageHeader
         title="Deliveries"
-        sub="Orders from the website and by text. Move them along and the member’s tracking page follows within seconds."
+        sub="Orders from the website and by text. Move them along and the member’s tracking page follows within seconds. Nora texts the member when it’s packed, out for delivery, delivered or canceled."
       >
+        <label className="flex cursor-pointer items-center gap-2 text-[13px] text-[var(--color-muted)]">
+          <input type="checkbox" className="accent-[var(--color-ink)]" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+          Text members updates
+        </label>
         <label className="flex cursor-pointer items-center gap-2 text-[13px] text-[var(--color-muted)]">
           <input type="checkbox" className="accent-[var(--color-ink)]" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} />
           Show earlier deliveries
@@ -60,7 +72,7 @@ export function Deliveries() {
                   </header>
                   <ul className="flex flex-col gap-3">
                     {col.map((o) => (
-                      <OrderCard key={o.id} o={o} />
+                      <OrderCard key={o.id} o={o} notify={notify} />
                     ))}
                   </ul>
                   {col.length === 0 && <p className="px-1 py-6 text-center text-[13px] text-[var(--color-faint)]">Nothing here</p>}
@@ -80,7 +92,7 @@ export function Deliveries() {
   );
 }
 
-function OrderCard({ o }: { o: Order }) {
+function OrderCard({ o, notify }: { o: Order; notify: boolean }) {
   const { data, now, member, updateOrder } = useAdmin();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -90,9 +102,10 @@ function OrderCard({ o }: { o: Order }) {
   const items = o.lines.map((l) => `${l.qty > 1 ? `${l.qty} × ` : ""}${byId(l.id)?.name ?? l.id}`);
   const fresh = now / 1000 - o.updated < 8;
 
+  const lastText = o.texts?.at(-1);
   const act = async (change: { status?: OrderStatus; driver?: string | null }) => {
     setBusy(true);
-    setError((await updateOrder(o.id, change)) ?? "");
+    setError((await updateOrder(o.id, change.status ? { ...change, notify } : change)) ?? "");
     setBusy(false);
   };
 
@@ -117,6 +130,8 @@ function OrderCard({ o }: { o: Order }) {
           <p className="tnum mt-1 flex items-center gap-1.5 truncate text-[12px] whitespace-nowrap text-[var(--color-muted)]">
             {o.source === "sms" ? (
               <MessageCircle size={11} className="shrink-0" aria-label="Ordered by text" />
+            ) : o.source === "admin" ? (
+              <Headset size={11} className="shrink-0" aria-label="Placed by the Club team" />
             ) : (
               <Monitor size={11} className="shrink-0" aria-label="Ordered on the website" />
             )}
@@ -185,11 +200,24 @@ function OrderCard({ o }: { o: Order }) {
             aria-label={`Cancel ${o.id}`}
             title="Cancel order"
             disabled={busy}
-            onClick={() => confirm(`Cancel order ${o.id}? The member’s tracking page will say it was canceled.`) && act({ status: "canceled" })}
+            onClick={() => confirm(`Cancel order ${o.id}? The member’s tracking page will say it was canceled${notify ? ", and Nora will text them" : ""}.`) && act({ status: "canceled" })}
           >
             <X size={15} aria-hidden />
           </button>
         </div>
+      )}
+      {lastText && (
+        <p
+          className={`mt-2.5 flex items-start gap-1.5 text-[12px] ${lastText.sent ? "text-[var(--color-muted)]" : "text-[var(--color-clay)]"}`}
+          title={lastText.sent ? lastText.text : lastText.reason}
+        >
+          {lastText.sent ? <MessageCircle size={12} className="mt-0.5 shrink-0" aria-hidden /> : <MessageSquareOff size={12} className="mt-0.5 shrink-0" aria-hidden />}
+          <span>
+            {lastText.sent
+              ? `Texted ${m?.first ?? "the member"}: ${STEP_TEXT[lastText.status] ?? lastText.status} · ${ago(lastText.at, now)}`
+              : `Text not sent (${STEP_TEXT[lastText.status] ?? lastText.status}): ${lastText.reason ?? "unknown error"}`}
+          </span>
+        </p>
       )}
       {error && (
         <p role="alert" className="mt-2 text-[12px] text-[var(--color-clay)]">

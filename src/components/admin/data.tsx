@@ -39,7 +39,7 @@ export type Driver = { id: string; name: string; vehicle: string; plate: string 
 export type Order = {
   id: string;
   member: string | null;
-  source: "web" | "sms";
+  source: "web" | "sms" | "admin";
   placed_at: number;
   day: string;
   slot: string;
@@ -51,6 +51,7 @@ export type Order = {
   driver: Driver | null;
   updated: number;
   history: { status: OrderStatus; at: number }[];
+  texts?: { status: OrderStatus; at: number; sent: boolean; text?: string; reason?: string }[];
 };
 export type Overview = { at: number; members: Member[]; calls: Call[]; orders: Order[]; drivers: Driver[] };
 
@@ -115,7 +116,12 @@ type Api = {
   reload: () => Promise<void>;
   member: (id: string | null) => Member | undefined;
   changeCart: (member: string, op: "add" | "set" | "remove", id: string, qty?: number) => Promise<void>;
-  updateOrder: (id: string, change: { status?: OrderStatus; driver?: string | null }) => Promise<string | null>;
+  /** Check out a member's cart for them. Returns an error message, or the placed order and whether they were texted. */
+  checkout: (
+    member: string,
+    plan: { day: string; slot: string; address: string; notify: boolean },
+  ) => Promise<{ error: string } | { order: Order; texted: { sent: boolean; reason?: string } }>;
+  updateOrder: (id: string, change: { status?: OrderStatus; driver?: string | null; notify?: boolean }) => Promise<string | null>;
   callBack: (member: string, call?: string) => Promise<string | null>;
   resolveCall: (id: string, resolved: boolean) => Promise<void>;
   signOut: () => Promise<void>;
@@ -177,6 +183,12 @@ export function AdminDataProvider({ children, onSignedOut }: { children: ReactNo
           const cart = d.cart as Cart;
           setData((x) => (x ? { ...x, members: x.members.map((m) => (m.id === member ? { ...m, cart } : m)) } : x));
         }
+      },
+      checkout: async (member, plan) => {
+        const { ok, d, message } = await send("/api/admin/checkout", "POST", { member, ...plan });
+        if (!ok || !d?.order) return { error: message };
+        await reload(); // the cart is now empty and the order is on the board
+        return { order: d.order as Order, texted: d.texted as { sent: boolean; reason?: string } };
       },
       updateOrder: async (id, change) => {
         const { ok, d, message } = await send(`/api/admin/orders/${id}`, "PATCH", change);

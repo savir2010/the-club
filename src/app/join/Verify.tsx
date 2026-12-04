@@ -267,7 +267,7 @@ export function SampleId({ back = false }: { back?: boolean }) {
         <dl className="grid flex-1 grid-cols-2 content-start gap-x-3 gap-y-[2%] text-[10px] leading-tight">
           <div className="col-span-2">
             <dt className="text-[8px] tracking-[0.12em] opacity-60">NAME</dt>
-            <dd className="text-[13px] font-semibold">WHITFIELD, DANA</dd>
+            <dd className="text-[13px] font-semibold">BARKER, SCOTT</dd>
           </div>
           <div>
             <dt className="text-[8px] tracking-[0.12em] opacity-60">DOB</dt>
@@ -298,7 +298,7 @@ export function SampleMedCard() {
       <dl className="mt-[7%] grid grid-cols-2 gap-x-4 gap-y-[6%] text-[10px] leading-tight">
         <div className="col-span-2">
           <dt className="text-[8px] tracking-[0.12em] opacity-60">PATIENT</dt>
-          <dd className="text-[13px] font-semibold">DANA WHITFIELD</dd>
+          <dd className="text-[13px] font-semibold">SCOTT BARKER</dd>
         </div>
         <div>
           <dt className="text-[8px] tracking-[0.12em] opacity-60">CARD NO.</dt>

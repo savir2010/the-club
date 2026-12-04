@@ -85,7 +85,7 @@ async def read_document(client: Any, data_url: str, kind: Literal["id", "medical
 def _tokens(name: str | None) -> list[str]:
     if not name:
         return []
-    if "," in name:  # "WHITFIELD, DANA M" -> "DANA M WHITFIELD"
+    if "," in name:  # "BARKER, SCOTT M" -> "SCOTT M BARKER"
         last, _, rest = name.partition(",")
         name = f"{rest} {last}"
     return [t for t in re.sub(r"[^a-z\s'-]", " ", name.lower()).replace("-", " ").split() if t]
