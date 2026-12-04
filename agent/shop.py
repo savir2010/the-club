@@ -7,9 +7,9 @@ from config import load
 CATALOG: list[dict] = load("catalog.json")
 BUNDLES: list[dict] = load("bundles.json")
 MEMBER: dict = load("member.json")  # the base profile every demo member starts from
-# The demo members (members.json): who they are, on top of the base profile. The first is the default.
+# The demo members (members.json): who they are, on top of the base profile. scott is the default (the demo account).
 MEMBERS: dict[str, dict] = {m["id"]: {**MEMBER, **m} for m in load("members.json")["members"]}
-DEFAULT_MEMBER = next(iter(MEMBERS))
+DEFAULT_MEMBER = "scott" if "scott" in MEMBERS else next(iter(MEMBERS))  # the demo account; the others are reached by signing in
 
 
 def member(mid: str | None) -> dict:

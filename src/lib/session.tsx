@@ -6,7 +6,7 @@ import { DEFAULT_MEMBER, findMember, memberById, type Member } from "@/lib/data"
 /*
  * Demo session. Anyone can browse and fill a cart as a guest; checkout asks them to join.
  * Signing in uses one of the demo accounts (members.json), each with its own cart and text thread.
- * Joining at checkout signs the guest in as the first demo member. Kept in this browser only.
+ * Joining as a guest signs them in as the demo account (scott). Kept in this browser only.
  *
  * URL overrides for demos and recordings: ?as=guest, ?as=member, ?as=<member id> (e.g. ?as=idris).
  */
@@ -14,7 +14,7 @@ import { DEFAULT_MEMBER, findMember, memberById, type Member } from "@/lib/data"
 export type Session = { signedIn: boolean; member: boolean; memberId?: string };
 type SessionApi = Session & {
   ready: boolean;
-  /** The signed-in member (the first demo member while signed out). */
+  /** The signed-in member (only a fallback while signed out; pages check signedIn before showing it). */
   profile: Member;
   /** Signs in when the email or mobile and password match a demo account; false otherwise. */
   signIn: (login: string, password: string) => boolean;
@@ -79,7 +79,7 @@ export function useSession() {
   return v;
 }
 
-/** The signed-in member's profile (the first demo member while signed out). */
+/** The signed-in member's profile (only a fallback while signed out; pages check signedIn before showing it). */
 export function useMember() {
   return useSession().profile;
 }
