@@ -80,7 +80,7 @@ export type Driver = { id: string; name: string; vehicle: string; plate: string 
 export type Order = {
   id: string;
   member: string | null;
-  source: "web" | "sms";
+  source: "web" | "sms" | "admin";
   placed_at: number;
   day: string;
   slot: string;
@@ -92,7 +92,10 @@ export type Order = {
   driver: Driver | null;
   updated: number;
   history: { status: OrderStatus; at: number }[];
+  /** Delivery texts Nora sent the member (or tried to), newest last. */
+  texts?: OrderText[];
 };
+export type OrderText = { status: OrderStatus; at: number; sent: boolean; text?: string; reason?: string };
 
 const ORDERS = "club:orders";
 const ORDERS_TTL = 60 * 60 * 24 * 60;
@@ -113,6 +116,16 @@ export async function updateOrder(id: string, change: { status?: OrderStatus; dr
     o.history = [...(o.history ?? []), { status: change.status, at: now }];
   }
   o.updated = now;
+  await kvSet(ORDERS, all, ORDERS_TTL);
+  return o;
+}
+
+/** Record a delivery text on its order, so the board can show whether the member was told. */
+export async function noteOrderText(id: string, t: Omit<OrderText, "at">) {
+  const all = await orders();
+  const o = all.find((x) => x.id === id);
+  if (!o) return null;
+  o.texts = [...(o.texts ?? []), { ...t, at: Date.now() / 1000 }].slice(-10);
   await kvSet(ORDERS, all, ORDERS_TTL);
   return o;
 }

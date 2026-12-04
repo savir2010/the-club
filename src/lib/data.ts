@@ -86,7 +86,9 @@ export const unitPrice = (p: Product, qty: number) => {
 /** The demo member accounts (members.json), each on top of the base profile in member.json. */
 export const MEMBERS = membersFile.members.map((m) => ({ ...member, ...m }));
 export type Member = (typeof MEMBERS)[number];
-export const DEFAULT_MEMBER: Member = MEMBERS[0];
+/** The demo account (scott): finishing the join flow (and ?as=member) signs you in as it. Signed out is a guest, no account. The others are reached only by signing in. */
+export const DEMO_MEMBER_ID = "scott";
+export const DEFAULT_MEMBER: Member = MEMBERS.find((m) => m.id === DEMO_MEMBER_ID) ?? MEMBERS[0];
 export const memberById = (id?: string | null): Member => MEMBERS.find((m) => m.id === id) ?? DEFAULT_MEMBER;
 /** Demo sign-in: an account's email or mobile number, and its password. Checked in the browser only. */
 export function findMember(login: string, password: string): Member | null {

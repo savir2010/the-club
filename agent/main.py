@@ -342,6 +342,36 @@ def orders_get(oid: str):
     return {k: o[k] for k in ("id", "status", "driver", "day", "slot", "address_label", "updated", "history")}
 
 
+class OrderNotify(BaseModel):
+    status: Literal["packed", "out", "delivered", "canceled"]
+
+
+@app.post("/orders/{oid}/notify")
+async def orders_notify(oid: str, req: OrderNotify):
+    """The admin moved a delivery along: Nora texts the member about it."""
+    o = orders.get(oid)
+    if not o:
+        return JSONResponse({"message": "No such order."}, status_code=404)
+    return await sms_bridge.notify_order(o, req.status)
+
+
+class AdminCheckout(BaseModel):
+    member: str = Field(max_length=40)
+    day: str = Field(default="Today", max_length=20)
+    slot: str = Field(default="", max_length=40)
+    address: str = Field(default="home", max_length=20)
+    notify: bool = True
+
+
+@app.post("/orders/checkout")
+async def orders_checkout(req: AdminCheckout):
+    """The Club team checks out a member's cart for them from the admin."""
+    try:
+        return await sms_bridge.admin_checkout(req.member, req.day, req.slot, req.address, req.notify)
+    except ValueError as ex:
+        return JSONResponse({"message": str(ex)}, status_code=400)
+
+
 class SmsInject(BaseModel):
     handle: str = Field(min_length=3, max_length=100)
     text: str = Field(min_length=1, max_length=2000)

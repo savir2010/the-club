@@ -31,7 +31,7 @@ const ID_CHECKS = ["Reading your ID", "Finding your name and date of birth", "Ma
 // What the sample documents say, for presenting without a real card.
 const SAMPLE_ID: DocResult = {
   ok: true, problems: [], sample: true,
-  fields: { name: "Dana Whitfield", date_of_birth: "April 18, 1991", age: 35, number: "••••4417", expires: "April 18, 2031" },
+  fields: { name: "Scott Barker", date_of_birth: "April 18, 1991", age: 35, number: "••••4417", expires: "April 18, 2031" },
 };
 const READ_NOTE = "Read from your photo by AI and checked against what you entered. The photo isn't stored.";
 const digits = (s: string) => s.replace(/\D/g, "").slice(-10);
@@ -68,7 +68,7 @@ export function MembershipFlow({
   const idCheck = useDocCheck(ID_CHECKS, idRun, idResult);
   const idReady = idSample || !!idFront; // the front has the name and date of birth; the back is optional
   // what the member typed, which the ID must match
-  const [fullName, setFullName] = useState("Dana Whitfield");
+  const [fullName, setFullName] = useState("Scott Barker");
   const [dob, setDob] = useState("1991-04-18");
   const [plan, setPlan] = useState("Yearly");
   // state eligibility (AZDHS) runs by itself when the step opens
@@ -86,7 +86,7 @@ export function MembershipFlow({
   useEffect(() => {
     fetch("/api/nora/sms/info")
       .then((r) => r.json())
-      .then((d) => d.texting && d.nora_number && setNoraNumber(d.nora_number))
+      .then((d) => d.nora_number && setNoraNumber(d.nora_number))
       .catch(() => {});
   }, []);
   const canNext =
@@ -141,8 +141,8 @@ export function MembershipFlow({
             </p>
             <div className="mt-10 space-y-6">
               <Field id="name" label="Full name" autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} help="As it appears on your ID." />
-              <Field id="email" label="Email" type="email" autoComplete="email" defaultValue="dana.w@example.com" />
-              <Field id="mobile" label="Mobile number" type="tel" autoComplete="tel" placeholder="(602) 555-0147" value={mobile} onChange={(e) => setMobile(e.target.value)} help={`${PERSONA.name}, your concierge, will recognize you when you text from this number.`} />
+              <Field id="email" label="Email" type="email" autoComplete="email" defaultValue="scott@gmail.com" />
+              <Field id="mobile" label="Mobile number" type="tel" autoComplete="tel" placeholder="+1 (602) 697-3300" value={mobile} onChange={(e) => setMobile(e.target.value)} help={`${PERSONA.name}, your concierge, will recognize you when you text from this number.`} />
               <Field id="password" label="Create a password" type="password" autoComplete="new-password" defaultValue="clubdemo2026" help="Demo only. Nothing is stored." />
             </div>
           </>
@@ -262,11 +262,13 @@ export function MembershipFlow({
                 <MessageCircle size={17} strokeWidth={1.6} className="text-[var(--color-brass)]" aria-hidden /> Text {PERSONA.name} anytime
               </p>
               <p className="mt-1 text-[14px] text-[var(--color-muted)]">
-                {noraNumber ? `Save ${pretty(noraNumber)} as ${PERSONA.name}. ` : ""}Text her from this number to shop, reorder or check on a delivery. No login needed.
+                Save her number and text her to shop, reorder or check on a delivery. No login needed.
               </p>
-              <div className="mt-4 max-w-[280px]">
-                <Field id="mobile-text" label="Your mobile number" type="tel" autoComplete="tel" placeholder="(602) 555-0147" value={mobile} onChange={(e) => setMobile(e.target.value)} />
-              </div>
+              {noraNumber && (
+                <a href={`sms:${noraNumber}`} className="num mt-4 inline-block text-[28px] leading-none tracking-tight hover:text-[var(--color-brass)]">
+                  +1 {pretty(noraNumber)}
+                </a>
+              )}
             </div>
           </>
         )}

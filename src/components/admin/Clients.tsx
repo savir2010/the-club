@@ -3,8 +3,8 @@
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Headset, MessageCircle, Minus, Monitor, PhoneCall, PhoneMissed, Plus, Search, Trash2, X } from "lucide-react";
-import { PRODUCTS, byId, money, unitPrice } from "@/lib/data";
+import { Headset, Lock, MessageCircle, Minus, Monitor, PhoneCall, PhoneMissed, Plus, Search, Trash2, X } from "lucide-react";
+import { ADDRESSES, DELIVERY_SLOTS, PRODUCTS, TAX_RATE, byId, money, unitPrice } from "@/lib/data";
 import { ProductArt } from "@/components/ProductArt";
 import { SOURCE_LABEL, ago, cartTotal, eventText, fullName, itemCount, needsFollowUp, useAdmin, type Member } from "./data";
 import { Avatar, CallRow, Empty, OrderPill, PageHeader, Panel } from "./ui";
@@ -157,6 +157,7 @@ function ClientDetail({ m }: { m: Member }) {
               </ul>
             )}
             <AddProduct onAdd={(id) => change("add", id, 1)} />
+            {m.cart.lines.length > 0 && <CheckoutFor m={m} />}
           </Panel>
 
           <Panel title="Deliveries" action={<Link href="/admin/deliveries" className="btn-text text-[13px]">Board</Link>}>
@@ -313,6 +314,101 @@ function AddProduct({ onAdd }: { onAdd: (id: string) => void }) {
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+/** The Club team checks out the member's cart for them: delivery window, address, then place it. */
+function CheckoutFor({ m }: { m: Member }) {
+  const { checkout } = useAdmin();
+  const [day, setDay] = useState<"Today" | "Tomorrow">("Today");
+  const [slot, setSlot] = useState(DELIVERY_SLOTS.Today.at(-1) ?? "");
+  const [address, setAddress] = useState(ADDRESSES.find((a) => a.id === "home")?.id ?? ADDRESSES[0]?.id ?? "home");
+  const [notify, setNotify] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const subtotal = cartTotal(m.cart.lines);
+  const tax = Math.round(subtotal * TAX_RATE * 100) / 100;
+
+  const place = async () => {
+    const where = ADDRESSES.find((a) => a.id === address);
+    if (!confirm(`Place this order for ${m.first}? ${money(subtotal + tax)} to ${m.bank}, delivered ${day.toLowerCase()} ${slot} to ${where?.label ?? "home"}.`)) return;
+    setBusy(true);
+    setResult(null);
+    const r = await checkout(m.id, { day, slot, address, notify });
+    setBusy(false);
+    if ("error" in r) return setResult({ ok: false, text: r.error });
+    setResult({
+      ok: true,
+      text: `Order ${r.order.id} placed and on the Deliveries board. ${
+        r.texted.sent ? `${m.first} was texted.` : notify ? `The text didn’t go out: ${r.texted.reason ?? "unknown error"}` : "No text sent."
+      }`,
+    });
+  };
+
+  return (
+    <div className="mt-8 border border-[var(--color-hairline-strong)] p-5">
+      <h3 className="text-[15px] font-medium">Check out for {m.first}</h3>
+      <p className="mt-1 text-[13px] text-[var(--color-muted)]">
+        Charged to {m.bank}. Arizona&rsquo;s purchase limit is checked before it&rsquo;s placed.
+      </p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <label className="text-[12px] text-[var(--color-muted)]">
+          Day
+          <select
+            className="field mt-1 h-10 py-0 text-[14px] text-[var(--color-ink)]"
+            value={day}
+            onChange={(e) => {
+              const d = e.target.value as "Today" | "Tomorrow";
+              setDay(d);
+              setSlot(DELIVERY_SLOTS[d].at(-1) ?? "");
+            }}
+          >
+            {Object.keys(DELIVERY_SLOTS).map((d) => (
+              <option key={d}>{d}</option>
+            ))}
+          </select>
+        </label>
+        <label className="text-[12px] text-[var(--color-muted)]">
+          Window
+          <select className="field mt-1 h-10 py-0 text-[14px] text-[var(--color-ink)]" value={slot} onChange={(e) => setSlot(e.target.value)}>
+            {DELIVERY_SLOTS[day].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </label>
+        <label className="text-[12px] text-[var(--color-muted)]">
+          Deliver to
+          <select className="field mt-1 h-10 py-0 text-[14px] text-[var(--color-ink)]" value={address} onChange={(e) => setAddress(e.target.value)}>
+            {ADDRESSES.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <p className="mt-2 truncate text-[12.5px] text-[var(--color-muted)]">{ADDRESSES.find((a) => a.id === address)?.line}</p>
+      <dl className="tnum mt-4 space-y-1 text-[14px]">
+        <div className="flex justify-between"><dt className="text-[var(--color-muted)]">Subtotal</dt><dd>{money(subtotal)}</dd></div>
+        <div className="flex justify-between"><dt className="text-[var(--color-muted)]">Tax</dt><dd>{money(tax)}</dd></div>
+        <div className="flex justify-between"><dt className="text-[var(--color-muted)]">Delivery</dt><dd>Free</dd></div>
+        <div className="flex justify-between border-t border-[var(--color-hairline)] pt-2 font-medium"><dt>Total</dt><dd>{money(subtotal + tax)}</dd></div>
+      </dl>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+        <label className="flex cursor-pointer items-center gap-2 text-[13px] text-[var(--color-muted)]">
+          <input type="checkbox" className="accent-[var(--color-ink)]" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+          Text {m.first} the order
+        </label>
+        <button className="btn btn-primary h-10 px-5" disabled={busy} onClick={place}>
+          <Lock size={14} aria-hidden /> {busy ? "Placing…" : `Place order · ${money(subtotal + tax)}`}
+        </button>
+      </div>
+      {result && (
+        <p role="status" className={`mt-3 text-[13px] ${result.ok ? "text-[var(--color-sage)]" : "text-[var(--color-clay)]"}`}>
+          {result.ok ? <Link href="/admin/deliveries" className="underline underline-offset-2">{result.text}</Link> : result.text}
+        </p>
       )}
     </div>
   );

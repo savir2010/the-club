@@ -499,6 +499,92 @@ def reset() -> dict:
     return status()
 
 
+def _order_text(o: dict, status: str, first: str) -> str | None:
+    """What Nora texts when the Club team moves a delivery along. None: nothing to say for this step."""
+    oid, d = o["id"], o.get("driver") or {}
+    where = (o.get("address_label") or "your address").lower()
+    link = f" Track it here: {_link_base()}/orders/{oid}" if _link_base() else ""
+    if status == "packed":
+        return f"Hi {first}, it's {config.load('persona.json')['name']}. Your order {oid} is packed and waiting for a driver. I'll text you when it's on the way."
+    if status == "out":
+        car = f" in a {d['vehicle']} ({d['plate']})" if d.get("vehicle") else ""
+        who = f"{d['name']} is bringing it{car}" if d.get("name") else "Your driver is on the way"
+        return f"Hi {first}, your order {oid} is out for delivery to {where}. {who} and will check your ID at the door.{link}"
+    if status == "delivered":
+        return f"Your order {oid} was delivered. Enjoy, {first}! Text me anytime to reorder."
+    if status == "canceled":
+        return f"Hi {first}, your order {oid} was canceled and you haven't been charged. Text me if you'd like to place it again."
+    return None
+
+
+async def notify_order(o: dict, status: str) -> dict:
+    """Text the member that their delivery moved (the admin's Deliveries board calls this)."""
+    mid = o.get("member")
+    m = shop.MEMBERS.get(mid or "")
+    if not m or len(_digits(m.get("phone", ""))) != 10:
+        return {"sent": False, "reason": "No mobile number on file for this order."}
+    text = _order_text(o, status, m["first"])
+    if not text:
+        return {"sent": False, "reason": "Nothing to text for this step."}
+    handle = f"+1{_digits(m['phone'])}"
+    try:
+        await asyncio.to_thread(_send, handle, text)
+    except Exception as ex:
+        log.warning("couldn't text %s about %s: %s", handle, o["id"], ex)
+        return {"sent": False, "reason": str(ex)[:200], "to": m["phone"]}
+    # so a reply like "where is it?" makes sense to Nora
+    thread = _load_thread(handle)
+    thread["sent_first"] = f'a delivery update for order {o["id"]}: "{text}"'
+    _save_thread(handle, thread)
+    return {"sent": True, "to": m["phone"], "text": text, "dry_run": DRY_RUN}
+
+
+async def admin_checkout(mid: str, day: str, window: str, address: str, notify: bool = True) -> dict:
+    """The Club team checks out a member's cart for them (admin). Same rules as checking out by text:
+    Arizona's purchase limit, tax, free delivery. The cart empties and the order lands on the board."""
+    m = shop.MEMBERS.get(mid)
+    if not m:
+        raise ValueError("No such member.")
+    cart = cart_store.lines(mid)
+    if not cart:
+        raise ValueError("The cart is empty.")
+    problem = shop.limit_problem(cart)
+    if problem:
+        raise ValueError(f"{problem} {shop.limit_fix(cart)}")
+    slots = SETTINGS["delivery_slots"]
+    day = day if day in slots else "Today"
+    window = window if window in slots[day] else slots[day][-1]
+    where = ADDRESSES.get(address, ADDRESSES["home"])
+    view = shop.cart_view(cart)
+    total = shop.money(view["subtotal"] * (1 + SETTINGS["tax_rate"]))
+    n = view["item_count"]
+    o = orders.add({"member": mid, "source": "admin", "day": day, "slot": window, "lines": cart,
+                    "address_label": where["label"], "address_line": where["line"], "total": total})
+    path = f"/orders/{o['id']}?window={quote(f'{day} {window}')}&to={quote(where['label'])}"
+    cart_store.order_placed(
+        mid, {"id": o["id"], "items": n, "total": total, "day": day, "window": window, "to": where["label"], "path": path}, source="admin",
+    )
+    texted: dict = {"sent": False, "reason": "Texting was off for this order."}
+    if notify and len(_digits(m.get("phone", ""))) == 10:
+        handle = f"+1{_digits(m['phone'])}"
+        text = (
+            f"Hi {m['first']}, it's {config.load('persona.json')['name']}. The Club team placed order {o['id']} for you: "
+            f"{n} item{'s' if n != 1 else ''}, ${total:.2f} with tax, free delivery. "
+            f"Arriving {day.lower()} {window} at {where['label'].lower()}."
+            + (f" {_link_base()}{path}" if _link_base() else "")
+        )
+        try:
+            await asyncio.to_thread(_send, handle, text)
+            thread = _load_thread(handle)
+            thread["sent_first"] = f'a note that the Club team placed order {o["id"]} for them: "{text}"'
+            _save_thread(handle, thread)
+            texted = {"sent": True, "text": text}
+        except Exception as ex:
+            log.warning("couldn't text %s about %s: %s", handle, o["id"], ex)
+            texted = {"sent": False, "reason": str(ex)[:200]}
+    return {"order": o, "texted": texted}
+
+
 async def send_weekly() -> dict:
     """Nora texts this week's picks to every registered number (the Friday routine, on demand)."""
     if not state["active"]:
