@@ -12,6 +12,12 @@ export function SiteHeader({ variant = "public" }: { variant?: "public" | "membe
           : "border-b border-[var(--color-hairline)] bg-[var(--color-canvas)]"
       }
     >
+      {overlay ? (
+        // landing page: just the wordmark, centered
+        <div className="container-club flex h-[84px] items-center justify-center">
+          <Wordmark />
+        </div>
+      ) : (
       <div className="container-club grid h-[84px] grid-cols-[1fr_auto_1fr] items-center gap-6">
         <nav aria-label="Primary" className="smallcaps hidden items-center gap-8 md:flex">
           {variant === "member" ? (
@@ -41,6 +47,7 @@ export function SiteHeader({ variant = "public" }: { variant?: "public" | "membe
           )}
         </nav>
       </div>
+      )}
     </header>
   );
 }
