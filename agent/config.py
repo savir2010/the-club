@@ -24,6 +24,12 @@ PORT = int(os.getenv("NORA_AGENT_PORT", "8100"))
 # Nora's speaking voice (Microsoft neural voices via edge-tts; free, no key). en-IE-EmilyNeural is an Irish woman.
 TTS_VOICE = os.getenv("NORA_VOICE", "en-IE-EmilyNeural")
 TTS_RATE = os.getenv("NORA_VOICE_RATE", "+4%")
+TTS_VOLUME = os.getenv("NORA_VOICE_VOLUME", "+25%")  # Emily is soft at the default level
+# The free voice service is flaky: ask this many times at once and keep the first that answers,
+# giving up on a stalled request quickly.
+TTS_PARALLEL = int(os.getenv("NORA_TTS_PARALLEL", "2"))
+TTS_CONNECT_TIMEOUT = int(os.getenv("NORA_TTS_CONNECT_TIMEOUT", "4"))
+TTS_RECEIVE_TIMEOUT = int(os.getenv("NORA_TTS_RECEIVE_TIMEOUT", "5"))
 
 
 def load(name: str):

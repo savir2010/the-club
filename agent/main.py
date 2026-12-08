@@ -3,6 +3,7 @@
 Run:  .venv/bin/uvicorn main:app --port 8100   (from this folder)
 The Next.js route /api/nora proxies to POST /chat.
 """
+import asyncio
 import hmac
 import json
 import logging
@@ -188,23 +189,78 @@ class SpeakRequest(BaseModel):
     text: str = Field(min_length=1, max_length=800)
 
 
+async def _race_tts(text: str) -> AsyncIterator[bytes]:
+    """Emily's audio for one sentence, from whichever of two parallel requests starts first.
+
+    The free voice service often stalls or answers with no audio. Asking twice at once, with short
+    timeouts, and keeping the first stream that produces audio cuts most of that wait.
+    """
+    queues: list[asyncio.Queue] = []
+    tasks: list[asyncio.Task] = []
+
+    async def worker(q: asyncio.Queue) -> None:
+        try:
+            comm = edge_tts.Communicate(
+                text, config.TTS_VOICE, rate=config.TTS_RATE, volume=config.TTS_VOLUME,
+                connect_timeout=config.TTS_CONNECT_TIMEOUT, receive_timeout=config.TTS_RECEIVE_TIMEOUT,
+            )
+            async for chunk in comm.stream():
+                if chunk["type"] == "audio":
+                    await q.put(chunk["data"])
+            await q.put(None)  # finished
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            await q.put(e)
+
+    for _ in range(config.TTS_PARALLEL):
+        q: asyncio.Queue = asyncio.Queue()
+        queues.append(q)
+        tasks.append(asyncio.create_task(worker(q)))
+    try:
+        # wait for the first worker to produce audio (or for all of them to fail)
+        pending = {asyncio.ensure_future(q.get()): q for q in queues}
+        winner: asyncio.Queue | None = None
+        first: bytes | None = None
+        while pending and winner is None:
+            done, _ = await asyncio.wait(pending.keys(), return_when=asyncio.FIRST_COMPLETED)
+            for fut in done:
+                q = pending.pop(fut)
+                item = fut.result()
+                if isinstance(item, (bytes, bytearray)) and winner is None:
+                    winner, first = q, item
+                elif isinstance(item, Exception):
+                    log.warning("tts request failed for %r: %s", text[:80], item)
+        for fut in pending:
+            fut.cancel()
+        if winner is None:
+            return
+        for t, q in zip(tasks, queues):
+            if q is not winner:
+                t.cancel()
+        yield first
+        while True:
+            item = await winner.get()
+            if not isinstance(item, (bytes, bytearray)):
+                return
+            yield item
+    finally:
+        for t in tasks:
+            t.cancel()
+
+
 @app.post("/tts")
 async def tts(req: SpeakRequest):
     """One sentence of Nora's reply as MP3, streamed while it is generated."""
     async def audio() -> AsyncIterator[bytes]:
-        # The free voice service now and then answers with no audio; try again before giving up.
-        for attempt in range(3):
+        for attempt in range(2):
             sent = False
-            try:
-                async for chunk in edge_tts.Communicate(req.text, config.TTS_VOICE, rate=config.TTS_RATE).stream():
-                    if chunk["type"] == "audio":
-                        sent = True
-                        yield chunk["data"]
+            async for data in _race_tts(req.text):
+                sent = True
+                yield data
+            if sent:
                 return
-            except Exception as e:
-                log.warning("tts attempt %d failed for %r: %s", attempt + 1, req.text[:80], e)
-                if sent:
-                    return
+            log.warning("tts round %d produced no audio for %r", attempt + 1, req.text[:80])
 
     return StreamingResponse(audio(), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
