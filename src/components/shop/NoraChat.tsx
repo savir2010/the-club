@@ -329,7 +329,11 @@ export function NoraChat() {
       return;
     }
     setBusy(false);
-    if (speak && voiceOn.current) voice.listen(false);
+    // a moment for iOS to hand the audio session back from playback to the mic
+    if (speak && voiceOn.current) {
+      await sleep(300);
+      if (voiceOn.current) voice.listen(false);
+    }
   }
   sendRef.current = send;
 
@@ -342,7 +346,7 @@ export function NoraChat() {
   /** The header mic: turn voice on, cut Nora off while she talks, listen again after a silence, or turn voice off. */
   const toggleVoice = () => {
     if (!voice.supported) return;
-    voice.unlock(); // inside the tap: lets Nora's voice play on iPad and iPhone
+    // no voice.unlock() here: audio starting with the mic makes iOS stop listening (see voice.ts)
     if (voice.state === "speaking") return voice.listen(true); // cut her off and listen
     if (voiceMode && (voice.state === "idle" || voice.state === "paused") && !busy) return voice.listen(true); // waiting for a tap: listen again
     if (voiceMode) return voiceOff();
@@ -350,6 +354,20 @@ export function NoraChat() {
     setVoiceMode(true);
     if (!busy) voice.listen(true);
   };
+  // The first tap anywhere (opening the chat, usually) lets Nora's voice play later on iOS.
+  // Taps that start the mic are skipped: audio starting with the mic stops it on iOS.
+  const unlock = voice.unlock;
+  useEffect(() => {
+    const onTap = (e: Event) => {
+      if ((e.target as Element | null)?.closest?.("[data-voice-mic]")) return;
+      unlock();
+    };
+    document.addEventListener("pointerdown", onTap, true);
+    return () => document.removeEventListener("pointerdown", onTap, true);
+  }, [unlock]);
+  const [showDebug, setShowDebug] = useState(false);
+  useEffect(() => setShowDebug(new URLSearchParams(window.location.search).has("voicedebug")), []);
+
   // Closing the window ends voice mode.
   useEffect(() => {
     if (!chatOpen && voiceOn.current) voiceOff();
@@ -456,6 +474,7 @@ export function NoraChat() {
               <button
                 className={`icon-btn relative ${voiceMode ? "bg-[var(--color-brass)] text-[var(--color-on-brass)] hover:bg-[var(--color-brass-hi)] hover:text-[var(--color-on-brass)]" : ""}`}
                 onClick={toggleVoice}
+                data-voice-mic
                 disabled={!voice.supported}
                 aria-pressed={voiceMode}
                 aria-label={micLabel}
@@ -526,11 +545,13 @@ export function NoraChat() {
                 type="button"
                 onClick={toggleVoice}
                 data-voice-resume
+                data-voice-mic
                 className="mb-3 flex w-full items-center justify-center gap-2.5 border border-[var(--color-brass)] bg-[var(--color-brass)]/10 py-2.5 text-[14px] font-medium"
               >
                 <Mic size={16} strokeWidth={1.6} aria-hidden /> Tap to keep talking
               </button>
             )}
+            {showDebug && voice.debug && <p className="mb-2 font-mono text-[11px] text-[var(--color-faint)]">mic: {voice.debug}</p>}
             {voice.notice && (
               <p role="status" className="mb-3 text-[13px] leading-snug text-[var(--color-clay)]">
                 {voice.notice}

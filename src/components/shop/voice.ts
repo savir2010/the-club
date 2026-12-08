@@ -9,8 +9,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * (speechSynthesis) fills in if that fails.
  *
  * What makes it hold up over a whole conversation, not just one question:
- *  - unlock() runs inside the member's tap. iPad and iPhone Safari only let a page play sound it
- *    started from a tap, so one audio element is "blessed" there and reused for every sentence.
+ *  - unlock() runs inside the member's first tap on the page (opening the chat), never the mic tap.
+ *    iPad and iPhone Safari only let a page play sound it started from a tap, so one audio element
+ *    is "blessed" there and reused for every sentence. Doing it on the mic tap would start audio at
+ *    the same moment as the mic, and iOS then ends recognition within a second.
+ *  - Recognition runs in continuous mode: iOS Safari otherwise gives up after a short pause. The
+ *    silence timer below decides when the member has finished.
  *  - Listening ends after a short silence even if the browser never marks a result final (iOS
  *    Safari often doesn't, and then never ends on its own).
  *  - A listen that hears nothing (silence, "no-speech") quietly starts again, a few times.
@@ -75,6 +79,8 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   const player = useRef<HTMLAudioElement | null>(null); // one element plays every sentence
   const heard = useRef(false); // recognition has worked at least once in this page
   const empty = useRef(0); // empty listens in a row
+  const synthUnlocked = useRef(false);
+  const [debug, setDebug] = useState(""); // last recognition outcome, shown with ?voicedebug
   const timers = useRef<number[]>([]);
 
   useEffect(() => setSupported(!!recognitionCtor()), []);
@@ -103,7 +109,10 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
     }
     try {
       // the fallback voice needs the same blessing
-      if (window.speechSynthesis && !window.speechSynthesis.speaking) window.speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+      if (!synthUnlocked.current && window.speechSynthesis && !window.speechSynthesis.speaking) {
+        synthUnlocked.current = true;
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+      }
     } catch {}
   }, []);
 
@@ -191,10 +200,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
     (fromTap = false) => {
       const Ctor = recognitionCtor();
       if (!Ctor) return;
-      if (fromTap) {
-        empty.current = 0;
-        unlock();
-      }
+      if (fromTap) empty.current = 0; // no audio here: see unlock()
       stopSpeaking();
       clearTimers();
       const old = rec.current;
@@ -205,11 +211,12 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
       const r = new Ctor();
       r.lang = "en-US";
       r.interimResults = true;
-      r.continuous = false;
+      r.continuous = true; // iOS ends a non-continuous listen after a short pause
       let final = "";
       let interim = "";
       let error = "";
       let ended = false;
+      const began = Date.now();
 
       const later = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
 
@@ -220,6 +227,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
         if (rec.current !== r) return; // replaced or stopped
         rec.current = null;
         const said = (final + " " + interim).replace(/\s+/g, " ").trim();
+        setDebug(`${fromTap ? "tap" : "auto"} · ${Date.now() - began}ms · ${error || "no error"} · ${said ? "heard" : "nothing"}`);
         if (said) {
           heard.current = true;
           empty.current = 0;
@@ -227,7 +235,8 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
           cb.current.onFinal(said);
           return;
         }
-        if (error && ERRORS[error] && !(error === "not-allowed" && heard.current)) {
+        // "not-allowed" on a restart Nora made by herself means "needs a tap" (iOS), not a blocked mic
+        if (error && ERRORS[error] && !(error === "not-allowed" && (heard.current || !fromTap))) {
           setNotice(ERRORS[error]);
           setState("paused");
           return;
@@ -284,7 +293,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
         finish();
       }
     },
-    [stopSpeaking, unlock],
+    [stopSpeaking],
   );
   const listenRef = useRef(listen);
   listenRef.current = listen;
@@ -316,7 +325,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
 
   useEffect(() => stopAll, [stopAll]);
 
-  return { supported, state, notice, listen, stopListening, say, stopSpeaking, finished, stopAll, unlock };
+  return { supported, state, notice, debug, listen, stopListening, say, stopSpeaking, finished, stopAll, unlock };
 }
 
 /**
