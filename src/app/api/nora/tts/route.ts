@@ -1,7 +1,6 @@
 // One sentence of Nora's reply as MP3, streamed so the <audio> element starts on the first bytes.
-// OpenAI's voice when OPENAI_API_KEY is set: about 1 second to first audio. Otherwise (or if it
-// fails) the agent's free Microsoft voice (edge-tts), which often takes 5–10 seconds from Vercel.
-// NORA_TTS=edge forces the free voice.
+// Nora's voice is the agent's Microsoft voice (edge-tts, en-IE Emily). NORA_TTS=openai switches to
+// OpenAI's voice (faster to start, but a different voice); it falls back to Emily if it fails.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -17,7 +16,7 @@ const audioHeaders = { "Content-Type": "audio/mpeg", "Cache-Control": "no-store"
 
 async function openai(text: string, signal: AbortSignal) {
   const key = process.env.OPENAI_API_KEY;
-  if (!key || (process.env.NORA_TTS ?? "").toLowerCase() === "edge") return null;
+  if (!key || (process.env.NORA_TTS ?? "").toLowerCase() !== "openai") return null;
   try {
     const r = await fetch("https://api.openai.com/v1/audio/speech", {
       method: "POST",
