@@ -345,7 +345,7 @@ export function NoraChat() {
   };
   /** The header mic: turn voice on, cut Nora off while she talks, listen again after a silence, or turn voice off. */
   const toggleVoice = () => {
-    if (!voice.supported) return;
+    if (!voice.supported) return voice.explain();
     // no voice.unlock() here: audio starting with the mic makes iOS stop listening (see voice.ts)
     if (voice.state === "speaking") return voice.listen(true); // cut her off and listen
     if (voiceMode && (voice.state === "idle" || voice.state === "paused") && !busy) return voice.listen(true); // waiting for a tap: listen again
@@ -402,7 +402,7 @@ export function NoraChat() {
   }, [chatOpen, busy, greeting]);
 
   const micLabel = !voice.supported
-    ? "Voice needs Chrome, Edge or Safari"
+    ? "Voice isn't available in this browser"
     : voice.state === "speaking"
       ? "Interrupt Nora"
       : voice.state === "paused"
@@ -472,10 +472,10 @@ export function NoraChat() {
                 <RotateCcw size={16} strokeWidth={1.6} />
               </button>
               <button
-                className={`icon-btn relative ${voiceMode ? "bg-[var(--color-brass)] text-[var(--color-on-brass)] hover:bg-[var(--color-brass-hi)] hover:text-[var(--color-on-brass)]" : ""}`}
+                className={`icon-btn relative ${voiceMode ? "bg-[var(--color-brass)] text-[var(--color-on-brass)] hover:bg-[var(--color-brass-hi)] hover:text-[var(--color-on-brass)]" : ""} ${voice.supported ? "" : "opacity-45"}`}
                 onClick={toggleVoice}
                 data-voice-mic
-                disabled={!voice.supported}
+                aria-disabled={!voice.supported}
                 aria-pressed={voiceMode}
                 aria-label={micLabel}
                 title={micLabel}

@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 /*
  * Voice mode for Nora.
- * Listening: the browser's own speech recognition (Chrome, Edge, Safari on Mac, iPad and iPhone).
+ * Listening: the browser's own speech recognition where it works (Chrome, Edge, Safari on Mac, iPad
+ * and iPhone). Elsewhere (Chrome, Firefox and Edge on iPad and iPhone, Firefox on desktop) the page
+ * records what was said and /api/nora/stt transcribes it (OpenAI).
  * Speaking: /api/nora/tts, which streams a neural voice from the agent; the browser's own voice
  * (speechSynthesis) fills in if that fails.
  *
@@ -41,6 +43,27 @@ function recognitionCtor(): RecognitionCtor | null {
   const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
+
+/** iPad/iPhone browsers other than Safari (Chrome, Firefox, Edge…): Apple keeps speech recognition to Safari. */
+function iosOtherBrowser() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  const ios = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return ios && /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua);
+}
+
+/** The browser's own recognizer, where it actually works. */
+const nativeOk = () => !!recognitionCtor() && !iosOtherBrowser();
+/** Recording plus server transcription, for everywhere else. */
+const canRecord = () =>
+  typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof window !== "undefined" && typeof window.MediaRecorder !== "undefined";
+
+const NO_VOICE = "Voice isn't available in this browser. Try Safari or Chrome; typing works here.";
+const RECORD_TYPES = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+/** Longest single message when recording. */
+const MAX_CLIP_MS = 30_000;
+
+type Mic = { stream: MediaStream; ctx: AudioContext; analyser: AnalyserNode };
 
 export type VoiceState = "idle" | "listening" | "speaking" | "paused";
 
@@ -83,7 +106,20 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   const [debug, setDebug] = useState(""); // last recognition outcome, shown with ?voicedebug
   const timers = useRef<number[]>([]);
 
-  useEffect(() => setSupported(!!recognitionCtor()), []);
+  // recording mode: the mic stays open for the whole voice session (no tap needed between turns)
+  const mic = useRef<Mic | null>(null);
+  const recording = useRef<{ end: (how: "keep" | "empty" | "cancel") => void } | null>(null);
+
+  useEffect(() => setSupported(nativeOk() || canRecord()), []);
+
+  /** Tapping the mic where voice can't work: say why instead of doing nothing. */
+  const explain = useCallback(() => setNotice(NO_VOICE), []);
+
+  const closeMic = () => {
+    mic.current?.stream.getTracks().forEach((t) => t.stop());
+    mic.current?.ctx.close().catch(() => {});
+    mic.current = null;
+  };
 
   const clearTimers = () => {
     timers.current.forEach((t) => window.clearTimeout(t));
@@ -175,6 +211,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
 
   const stopListening = useCallback(() => {
     clearTimers();
+    recording.current?.end("cancel");
     const r = rec.current;
     rec.current = null;
     r?.abort();
@@ -196,7 +233,141 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
    * Listen for one thing said. `fromTap`: called inside the member's tap (resets the silence count).
    * Ends after a short silence and hands the words to onFinal; hearing nothing, it tries again.
    */
-  const listen = useCallback(
+  /** What to do after a listen that heard nothing: try again, or wait for a tap after a long silence. */
+  const nothingHeard = () => {
+    if (++empty.current >= MAX_EMPTY) {
+      setState("paused");
+      return;
+    }
+    setState("listening");
+    timers.current.push(window.setTimeout(() => listenRef.current(false), 250));
+  };
+
+  /** Recording mode: record until a short silence, then have the server transcribe it. */
+  const listenRecorded = useCallback(
+    (fromTap: boolean) => {
+      if (fromTap) empty.current = 0;
+      stopSpeaking();
+      clearTimers();
+      recording.current?.end("cancel");
+      setNotice("");
+      setState("listening");
+      const began = Date.now();
+
+      // The audio context must be created and resumed inside the tap on iOS.
+      let ctx = mic.current?.ctx;
+      if (!ctx || ctx.state === "closed") {
+        const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        ctx = new AC();
+      }
+      ctx.resume().catch(() => {});
+      const audioCtx = ctx;
+
+      let cancelled = false;
+      recording.current = { end: () => (cancelled = true) }; // until the mic is open
+
+      const open: Promise<Mic> =
+        mic.current && mic.current.stream.active
+          ? Promise.resolve(mic.current)
+          : navigator.mediaDevices
+              .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+              .then((stream) => {
+                const analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 1024;
+                audioCtx.createMediaStreamSource(stream).connect(analyser);
+                mic.current = { stream, ctx: audioCtx, analyser };
+                return mic.current;
+              });
+
+      open.then(
+        (m) => {
+          if (cancelled) return;
+          const type = RECORD_TYPES.find((t) => MediaRecorder.isTypeSupported?.(t));
+          const recorder = new MediaRecorder(m.stream, type ? { mimeType: type } : undefined);
+          const chunks: Blob[] = [];
+          recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+
+          const buf = new Float32Array(m.analyser.fftSize);
+          let floor = 0.004; // room noise, learned in the first moments
+          let spoke = false;
+          let lastLoud = 0;
+          const started = Date.now();
+          let finished = false;
+
+          const end = (how: "keep" | "empty" | "cancel") => {
+            if (finished) return;
+            finished = true;
+            window.clearInterval(tick);
+            if (recording.current?.end === end) recording.current = null;
+            recorder.onstop = async () => {
+              setDebug(`record · ${Date.now() - began}ms · ${how} · ${recorder.mimeType || type || "?"}`);
+              if (how === "cancel") return;
+              if (how === "empty") return nothingHeard();
+              cb.current.onInterim("…");
+              const blob = new Blob(chunks, { type: (recorder.mimeType || type || "audio/webm").split(";")[0] });
+              try {
+                const r = await fetch("/api/nora/stt", { method: "POST", headers: { "Content-Type": blob.type }, body: blob });
+                const body = (await r.json().catch(() => ({}))) as { text?: string; message?: string };
+                if (!r.ok) {
+                  cb.current.onInterim("");
+                  setNotice(body.message ?? "Couldn't make out the audio. Try again.");
+                  setState("paused");
+                  return;
+                }
+                const said = (body.text ?? "").trim();
+                cb.current.onInterim("");
+                if (!said) return nothingHeard();
+                heard.current = true;
+                empty.current = 0;
+                setState("idle");
+                cb.current.onFinal(said);
+              } catch {
+                cb.current.onInterim("");
+                setNotice("Couldn't reach the voice service. Check the connection and tap the mic.");
+                setState("paused");
+              }
+            };
+            try {
+              recorder.stop();
+            } catch {
+              recorder.onstop?.(new Event("stop"));
+            }
+          };
+
+          const tick = window.setInterval(() => {
+            m.analyser.getFloatTimeDomainData(buf);
+            let sum = 0;
+            for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+            const rms = Math.sqrt(sum / buf.length);
+            const now = Date.now();
+            if (rms > Math.max(0.015, floor * 3)) {
+              if (!spoke) cb.current.onInterim("Listening…");
+              spoke = true;
+              lastLoud = now;
+            } else if (!spoke) {
+              floor = floor * 0.9 + rms * 0.1;
+            }
+            if (spoke && now - lastLoud > SILENCE_MS) end("keep");
+            else if (!spoke && now - started > NOTHING_MS) end("empty");
+            else if (now - started > MAX_CLIP_MS) end("keep");
+          }, 50);
+
+          recording.current = { end };
+          recorder.start(250);
+        },
+        (e: Error) => {
+          if (cancelled) return;
+          recording.current = null;
+          setDebug(`record · open failed · ${e.name}`);
+          setNotice(e.name === "NotAllowedError" ? ERRORS["not-allowed"] : ERRORS["audio-capture"]);
+          setState("paused");
+        },
+      );
+    },
+    [stopSpeaking],
+  );
+
+  const listenNative = useCallback(
     (fromTap = false) => {
       const Ctor = recognitionCtor();
       if (!Ctor) return;
@@ -295,6 +466,12 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
     },
     [stopSpeaking],
   );
+
+  /** Listen for one thing said, with whichever way this browser supports. */
+  const listen = useCallback(
+    (fromTap = false) => (nativeOk() ? listenNative(fromTap) : canRecord() ? listenRecorded(fromTap) : undefined),
+    [listenNative, listenRecorded],
+  );
   const listenRef = useRef(listen);
   listenRef.current = listen;
 
@@ -319,13 +496,14 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   const stopAll = useCallback(() => {
     stopListening();
     stopSpeaking();
+    closeMic(); // voice mode is over: let go of the microphone
     setNotice("");
     setState("idle");
   }, [stopListening, stopSpeaking]);
 
   useEffect(() => stopAll, [stopAll]);
 
-  return { supported, state, notice, debug, listen, stopListening, say, stopSpeaking, finished, stopAll, unlock };
+  return { supported, state, notice, debug, explain, listen, stopListening, say, stopSpeaking, finished, stopAll, unlock };
 }
 
 /**
