@@ -70,7 +70,7 @@ export type VoiceState = "idle" | "listening" | "speaking" | "paused";
 type Clip = { text: string; audio?: Promise<Blob | null>; abort?: AbortController };
 
 /** How long a pause in speech ends the turn. */
-const SILENCE_MS = 1300;
+const SILENCE_MS = 900;
 /** How long to wait for any speech before trying again. */
 const NOTHING_MS = 8000;
 /** Empty listens in a row before pausing (about half a minute of silence). */
@@ -183,7 +183,8 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
     while (queue.current.length) {
       const c = queue.current[0];
       prep(c);
-      prep(queue.current[1]); // stay one sentence ahead
+      prep(queue.current[1]); // stay two sentences ahead
+      prep(queue.current[2]);
       setState("speaking");
       const blob = await c.audio;
       if (queue.current[0] !== c) continue; // cut off while loading
@@ -481,7 +482,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
       const t = text.trim();
       if (!t) return;
       queue.current.push({ text: t });
-      if (queue.current.length <= 2) prep(queue.current[queue.current.length - 1]);
+      if (queue.current.length <= 3) prep(queue.current[queue.current.length - 1]);
       run();
     },
     [run],

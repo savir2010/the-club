@@ -120,7 +120,7 @@ async def run_turn(req: ChatRequest, request: Request) -> AsyncIterator[str]:
                     system=SYSTEM_PROMPT,
                     tools=TOOLS,
                     messages=[*req.history, *produced],
-                    output_config={"effort": config.EFFORT},
+                    output_config={"effort": config.VOICE_EFFORT if req.channel == "voice" else config.EFFORT},
                     cache_control={"type": "ephemeral"},
                     **FALLBACK,
                 ) as stream:

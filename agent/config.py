@@ -17,6 +17,8 @@ for env_file in (AGENT_DIR / ".env", APP_DIR / ".env.local", APP_DIR / ".env", A
 API_KEY = os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_KEY")
 MODEL = os.getenv("NORA_MODEL", "claude-sonnet-5-5")  # the model named in the demo brief
 EFFORT = os.getenv("NORA_EFFORT", "medium")
+# Spoken turns favor speed: less deliberation before Nora answers out loud.
+VOICE_EFFORT = os.getenv("NORA_VOICE_EFFORT", "low")
 MAX_STEPS = int(os.getenv("NORA_MAX_STEPS", "8"))
 PORT = int(os.getenv("NORA_AGENT_PORT", "8100"))
 # Nora's speaking voice (Microsoft neural voices via edge-tts; free, no key). en-IE-EmilyNeural is an Irish woman.
