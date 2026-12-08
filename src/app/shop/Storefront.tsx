@@ -309,10 +309,7 @@ export function Storefront() {
                 : `Browse the whole shelf and fill your cart. Join at checkout and every price drops ${MEMBER_SAVE_PCT}%, with free delivery.`}
             </p>
             <div className="mt-10 flex animate-[fade-up_1000ms_var(--ease-out)_540ms_both] flex-wrap items-center gap-x-9 gap-y-4">
-              <button onClick={() => setChatOpen(true)} className="btn btn-lg btn-primary pl-2.5">
-                <NoraAvatar size={34} /> Ask {PERSONA.name}
-              </button>
-              <a href="#best" className="btn-text smallcaps">
+              <a href="#best" className="btn btn-lg btn-primary">
                 Shop best sellers
               </a>
             </div>

@@ -168,6 +168,7 @@ export function NoraChat() {
   async function send(input: { message: string; channel?: "chat" | "voice" } | { action: "start" }) {
     const said = "message" in input ? input.message.trim() : "";
     if (busy || ("message" in input && !said)) return;
+    if (voiceOn.current) voice.unlock(); // a tapped chip or Send counts as the tap iOS wants
     setBusy(true);
     setDraft("");
     setChips([]);
@@ -328,7 +329,7 @@ export function NoraChat() {
       return;
     }
     setBusy(false);
-    if (speak && voiceOn.current) voice.listen();
+    if (speak && voiceOn.current) voice.listen(false);
   }
   sendRef.current = send;
 
@@ -341,12 +342,13 @@ export function NoraChat() {
   /** The header mic: turn voice on, cut Nora off while she talks, listen again after a silence, or turn voice off. */
   const toggleVoice = () => {
     if (!voice.supported) return;
-    if (voice.state === "speaking") return voice.stopSpeaking(); // she listens again right after
-    if (voiceMode && voice.state === "idle" && !busy) return voice.listen(); // timed out in silence: listen again
+    voice.unlock(); // inside the tap: lets Nora's voice play on iPad and iPhone
+    if (voice.state === "speaking") return voice.listen(true); // cut her off and listen
+    if (voiceMode && (voice.state === "idle" || voice.state === "paused") && !busy) return voice.listen(true); // waiting for a tap: listen again
     if (voiceMode) return voiceOff();
     voiceOn.current = true;
     setVoiceMode(true);
-    if (!busy) voice.listen();
+    if (!busy) voice.listen(true);
   };
   // Closing the window ends voice mode.
   useEffect(() => {
@@ -385,6 +387,8 @@ export function NoraChat() {
     ? "Voice needs Chrome, Edge or Safari"
     : voice.state === "speaking"
       ? "Interrupt Nora"
+      : voice.state === "paused"
+        ? "Tap to talk"
       : voice.state === "listening"
         ? "Turn voice off"
         : voiceMode && !busy
@@ -441,7 +445,7 @@ export function NoraChat() {
               <div className="chat-part" style={{ animationDelay: "160ms" }}>
                 <h2 className="display text-[22px] leading-none">{PERSONA.name}</h2>
                 <p className="mt-1 text-[12px] text-[var(--color-muted)]">
-                  {voice.state === "listening" ? "Listening…" : voice.state === "speaking" ? "Speaking…" : busy ? "Typing…" : unavailable ? "Not connected" : `${PERSONA.role} · Available now`}
+                  {voice.state === "listening" ? "Listening…" : voice.state === "speaking" ? "Speaking…" : voice.state === "paused" && voiceMode && !busy ? "Tap the mic to talk" : busy ? "Typing…" : unavailable ? "Not connected" : `${PERSONA.role} · Available now`}
                 </p>
               </div>
             </div>
@@ -517,6 +521,21 @@ export function NoraChat() {
           </ol>
 
           <div className="chat-part shrink-0 border-t border-[var(--color-hairline)] px-4 pt-3 pb-4" style={{ animationDelay: "380ms" }}>
+            {voiceMode && !busy && voice.state === "paused" && (
+              <button
+                type="button"
+                onClick={toggleVoice}
+                data-voice-resume
+                className="mb-3 flex w-full items-center justify-center gap-2.5 border border-[var(--color-brass)] bg-[var(--color-brass)]/10 py-2.5 text-[14px] font-medium"
+              >
+                <Mic size={16} strokeWidth={1.6} aria-hidden /> Tap to keep talking
+              </button>
+            )}
+            {voice.notice && (
+              <p role="status" className="mb-3 text-[13px] leading-snug text-[var(--color-clay)]">
+                {voice.notice}
+              </p>
+            )}
             {chips.length > 0 && (
               <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-3" role="list" aria-label="Suggested replies">
                 {chips.map((c, i) => (

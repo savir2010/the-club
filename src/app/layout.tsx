@@ -6,6 +6,7 @@ import { NavProgress } from "@/components/NavProgress";
 import { SessionProvider } from "@/lib/session";
 import { ShopProvider } from "@/components/shop/ShopState";
 import { CartDrawer } from "@/components/shop/CartDrawer";
+import { ConciergeDock } from "@/components/ConciergeDock";
 import "./globals.css";
 
 // Self-hosted variable fonts (Google Fonts, OFL) so they never depend on a network fetch.
@@ -45,6 +46,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           <ShopProvider>
             {children}
             <CartDrawer />
+            <ConciergeDock />
           </ShopProvider>
         </SessionProvider>
         <AgeGate />

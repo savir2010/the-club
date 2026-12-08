@@ -4,9 +4,9 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, MapPin, Search, ShoppingBag, UserRound } from "lucide-react";
-import { CATEGORIES, MEMBER_SAVE_PCT, PERSONA } from "@/lib/data";
+import { CATEGORIES, MEMBER_SAVE_PCT } from "@/lib/data";
 import { useSession, useMember } from "@/lib/session";
-import { NoraAvatar, Wordmark } from "@/components/brand";
+import { Wordmark } from "@/components/brand";
 import { totals } from "@/components/cart";
 import { useShop } from "./ShopState";
 import { ThemeToggle } from "./ThemeToggle";
@@ -143,7 +143,7 @@ function AccountMenu() {
 
 function Header() {
   const me = useMember();
-  const { lines, setCartOpen, setChatOpen } = useShop();
+  const { lines, setCartOpen } = useShop();
   const { signedIn, member } = useSession();
   const t = totals(lines);
   const params = useSearchParams();
@@ -180,16 +180,6 @@ function Header() {
         <Search size={17} strokeWidth={1.25} aria-hidden />
       </button>
     </>
-  );
-
-  const askNora = path.startsWith("/shop") ? (
-    <button onClick={() => setChatOpen(true)} className="nav-link smallcaps shrink-0 gap-2.5">
-      <NoraAvatar size={22} /> Ask {PERSONA.name}
-    </button>
-  ) : (
-    <Link href="/shop" className="nav-link smallcaps shrink-0 gap-2.5">
-      <NoraAvatar size={22} /> Ask {PERSONA.name}
-    </Link>
   );
 
   return (
@@ -257,9 +247,8 @@ function Header() {
             ))}
             <Link href="/account/subscriptions" className="nav-link shrink-0">Subscribe &amp; Save</Link>
           </div>
-          {/* on shop pages Nora is the launcher at the bottom right; one way in is enough */}
-          {!path.startsWith("/shop") && <span className="flex shrink-0 justify-end pl-6 2xl:w-[260px]">{askNora}</span>}
-          {path.startsWith("/shop") && <span className="hidden 2xl:block 2xl:w-[260px]" aria-hidden />}
+          {/* Nora is the launcher at the bottom right on every page; one way in is enough */}
+          <span className="hidden 2xl:block 2xl:w-[260px]" aria-hidden />
         </nav>
       </div>
     </header>
