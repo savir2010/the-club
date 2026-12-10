@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUp, Check, Mic, Minus, RotateCcw } from "lucide-react";
 import { CallRepButton } from "@/components/CallRepButton";
-import { sentenceSplitter, useVoice } from "./voice";
+import { sentenceSplitter, useVoice, type Spoken } from "./voice";
 import { PERSONA, bundleFor, byId, money } from "@/lib/data";
 import type { NoraEvent, Pick } from "@/lib/agent/events";
 import { NoraAvatar } from "@/components/brand";
@@ -119,10 +119,17 @@ export function NoraChat() {
     return s ? { x: s.left - 160, y: s.top - 40 } : { x: window.innerWidth - 200, y: window.innerHeight - 160 };
   });
   const sendRef = useRef<(input: { message: string; channel?: "chat" | "voice" }) => void>(() => {});
+  // What the member said while Nora was still mid-reply (they talked over her): sent when her turn ends.
+  const [pendingVoice, setPendingVoice] = useState<string | null>(null);
   const voice = useVoice({
     onInterim: (t) => setDraft(t),
     onFinal: (t) => sendRef.current({ message: t, channel: "voice" }),
   });
+  useEffect(() => {
+    if (busy || !pendingVoice) return;
+    setPendingVoice(null);
+    sendRef.current({ message: pendingVoice, channel: "voice" });
+  }, [busy, pendingVoice]);
   linesRef.current = lines;
 
   // keep the window mounted for its exit animation
@@ -167,7 +174,11 @@ export function NoraChat() {
   /** One turn with the agent: a typed message, or an action (opening the chat, asking for a person). */
   async function send(input: { message: string; channel?: "chat" | "voice" } | { action: "start" }) {
     const said = "message" in input ? input.message.trim() : "";
-    if (busy || ("message" in input && !said)) return;
+    if ("message" in input && !said) return;
+    if (busy) {
+      if ("message" in input && input.channel === "voice") setPendingVoice(said);
+      return;
+    }
     if (voiceOn.current) voice.unlock(); // a tapped chip or Send counts as the tap iOS wants
     setBusy(true);
     setDraft("");
@@ -179,44 +190,75 @@ export function NoraChat() {
     const later = (fn: () => Promise<void> | void) => {
       queue = queue.then(fn).catch(() => {});
     };
-    let newPara = true;
     let checkout = null as CheckoutPlan | null; // assigned inside handle()
     let finished: unknown[] | null = null;
     let nextChips: string[] = [];
-    // In voice mode each finished sentence is spoken while the rest is still streaming in.
+    // In voice mode each finished sentence is spoken while the rest is still streaming in, and its
+    // words type out as she says them. Everything shown goes through the queue then, so cards and
+    // cart moves land in step with her voice. Typed chat shows text the moment it arrives.
     const speak = voiceOn.current;
-    const split = sentenceSplitter();
+    const split = sentenceSplitter({ keepSpace: true });
+    const cutsBefore = voice.cuts();
     let spoke = false;
     let lastAction = ""; // spoken if Nora acts without saying anything
+    let newPara = true;
+    const show = (fn: () => void) => (speak ? later(fn) : fn());
+    const appendText = (t: string) => {
+      if (!t) return;
+      const fresh = newPara;
+      newPara = false;
+      patchNora((parts) => {
+        const last = parts[parts.length - 1];
+        if (!fresh && last?.k === "text") return [...parts.slice(0, -1), { k: "text", text: last.text + t }];
+        return [...parts, { k: "text", text: t.trimStart() }];
+      });
+    };
+    /** Types a sentence out over the time she takes to say it; the rest lands at once if she stops early. */
+    const typeAlong = async (t: string, spoken: Spoken) => {
+      const ms = await spoken.started;
+      let over = false;
+      spoken.ended.then(() => (over = true));
+      if (!ms || reducedMotion()) return appendText(t);
+      const STEP = 40;
+      const per = Math.max(1, Math.ceil(t.length / Math.max(1, (ms * 0.9) / STEP)));
+      for (let i = 0; i < t.length; i += per) {
+        if (over) return appendText(t.slice(i));
+        appendText(t.slice(i, i + per));
+        await sleep(STEP);
+      }
+    };
+    /** One sentence of a spoken reply: say it (unless the member cut her off) and type it along. */
+    const sayLine = (t: string) => {
+      if (!t.trim()) return;
+      const spoken = voice.cuts() === cutsBefore ? voice.say(t) : null;
+      later(() => (spoken ? typeAlong(t, spoken) : appendText(t)));
+    };
+    const breakPara = () => {
+      if (speak) sayLine(split.flush());
+      show(() => (newPara = true));
+    };
 
     const handle = (e: NoraEvent) => {
       switch (e.t) {
         case "turn":
-          newPara = true;
-          if (speak) voice.say(split.flush());
+          breakPara();
           break;
         case "text":
           if (speak) {
             if (e.d.trim()) spoke = true;
-            split.push(e.d).forEach(voice.say);
-          }
-          patchNora((parts) => {
-            const last = parts[parts.length - 1];
-            if (!newPara && last?.k === "text") return [...parts.slice(0, -1), { k: "text", text: last.text + e.d }];
-            return [...parts, { k: "text", text: e.d.trimStart() }];
-          });
-          newPara = false;
+            split.push(e.d).forEach(sayLine);
+          } else appendText(e.d);
           break;
         case "products":
-          patchNora((parts) => [...parts, { k: "products", picks: e.picks }]);
-          newPara = true;
+          breakPara();
+          show(() => patchNora((parts) => [...parts, { k: "products", picks: e.picks }]));
           break;
         case "cart": {
           const name = byId(e.id).name;
           const label = e.op === "add" ? `Added ${name}${e.qty > 1 ? ` × ${e.qty}` : ""}` : e.op === "set" ? `${name} set to ${e.qty}` : `Removed ${name}`;
-          patchNora((parts) => [...parts, { k: "status", id: e.id, text: label }]);
+          breakPara();
+          show(() => patchNora((parts) => [...parts, { k: "status", id: e.id, text: label }]));
           lastAction = label;
-          newPara = true;
           later(async () => {
             await sleep(60); // let the status line render before flying from it
             if (e.op === "add") {
@@ -250,7 +292,8 @@ export function NoraChat() {
           finished = e.messages;
           break;
         case "error":
-          patchNora((parts) => [...parts, { k: "text", text: e.message }]);
+          breakPara();
+          show(() => patchNora((parts) => [...parts, { k: "text", text: e.message }]));
           break;
       }
     };
@@ -295,15 +338,15 @@ export function NoraChat() {
       if ((err as Error).name !== "AbortError") handle({ t: "error", message: (err as Error).message });
     }
 
-    if (speak) voice.say(split.flush());
-    if (speak && !spoke && lastAction) voice.say(`${lastAction}.`);
+    if (speak) sayLine(split.flush());
+    if (speak && !spoke && lastAction && voice.cuts() === cutsBefore) voice.say(`${lastAction}.`);
 
     // The transcript is append-only: exactly what the agent returned for this turn.
     if (finished) history.current = [...history.current, ...(finished as unknown[])];
-    // drop an empty trailing bubble (e.g. after an error with no text)
-    setMsgs((ms) => (ms[ms.length - 1]?.from === "nora" && (ms[ms.length - 1] as { parts: Part[] }).parts.length === 0 ? ms.slice(0, -1) : ms));
 
     await queue;
+    // drop an empty trailing bubble (e.g. after an error with no text)
+    setMsgs((ms) => (ms[ms.length - 1]?.from === "nora" && (ms[ms.length - 1] as { parts: Part[] }).parts.length === 0 ? ms.slice(0, -1) : ms));
     if (speak) await voice.finished();
     if (nextChips.length) setChips(nextChips);
     let plan = checkout as CheckoutPlan | null;
@@ -330,9 +373,10 @@ export function NoraChat() {
     }
     setBusy(false);
     // a moment for iOS to hand the audio session back from playback to the mic
-    if (speak && voiceOn.current) {
+    // (not if they talked over her: she's already listening, or their words are about to be sent)
+    if (speak && voiceOn.current && !voice.isListening() && voice.cuts() === cutsBefore) {
       await sleep(300);
-      if (voiceOn.current) voice.listen(false);
+      if (voiceOn.current && !voice.isListening()) voice.listen(false);
     }
   }
   sendRef.current = send;

@@ -7,8 +7,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * Listening: the browser's own speech recognition where it works (Chrome, Edge, Safari on Mac, iPad
  * and iPhone). Elsewhere (Chrome, Firefox and Edge on iPad and iPhone, Firefox on desktop) the page
  * records what was said and /api/nora/stt transcribes it (OpenAI).
- * Speaking: /api/nora/tts, which streams a neural voice from the agent; the browser's own voice
- * (speechSynthesis) fills in if that fails.
+ * Speaking: /api/nora/tts (Deepgram, or the agent's Emily voice); the browser's own voice
+ * (speechSynthesis) fills in if that fails. The first sentence streams so she starts talking on the
+ * first bytes; the ones after it are fetched ahead while she speaks.
+ * Interrupting: while she talks, the mic listens for the member (barge-in, see watchBargeIn). Only
+ * sustained, speech-shaped sound clearly above her own echo cuts her off; a cough or her own voice
+ * leaking back from the speakers shouldn't. Not on iPad/iPhone: opening the mic during playback
+ * there turns the speaker down and stops Safari's recognizer, so a tap on the mic still does it.
  *
  * What makes it hold up over a whole conversation, not just one question:
  *  - unlock() runs inside the member's first tap on the page (opening the chat), never the mic tap.
@@ -58,6 +63,8 @@ const nativeOk = () => !!recognitionCtor() && !iosOtherBrowser();
 const canRecord = () =>
   typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof window !== "undefined" && typeof window.MediaRecorder !== "undefined";
 
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 const NO_VOICE = "Voice isn't available in this browser. Try Safari or Chrome; typing works here.";
 const RECORD_TYPES = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
 /** Longest single message when recording. */
@@ -67,7 +74,46 @@ type Mic = { stream: MediaStream; ctx: AudioContext; analyser: AnalyserNode };
 
 export type VoiceState = "idle" | "listening" | "speaking" | "paused";
 
-type Clip = { text: string; audio?: Promise<Blob | null>; abort?: AbortController };
+/** What say() hands back: when the sentence starts playing (with roughly how long it lasts, 0 if
+ * it was cut off before it played) and when it is over. Lets the chat type the words in time with her voice. */
+export type Spoken = { started: Promise<number>; ended: Promise<void> };
+
+type Clip = {
+  text: string;
+  audio?: Promise<Blob | null>;
+  abort?: AbortController;
+  start: (ms: number) => void;
+  end: () => void;
+} & Spoken;
+
+function clip(text: string): Clip {
+  let start!: (ms: number) => void;
+  let end!: () => void;
+  const started = new Promise<number>((r) => (start = r));
+  const ended = new Promise<void>((r) => (end = r));
+  return { text, started, ended, start, end: () => (start(0), end()) };
+}
+
+const ttsUrl = (text: string) => `/api/nora/tts?text=${encodeURIComponent(text)}`;
+/** About how long a sentence takes to say, when the audio can't tell us (streamed or fallback voice). */
+const estimateMs = (text: string) => Math.max(600, text.length * 55);
+
+/** Barge-in: how long the member must keep talking over Nora before she stops. */
+const BARGE_MS = 380;
+/** ...at least this loud (RMS of the echo-cancelled mic)... */
+const BARGE_MIN_RMS = 0.025;
+/** ...and this many times louder than what the mic hears of Nora herself. */
+const BARGE_OVER_ECHO = 3;
+/** Share of the sound that must sit in the speech band (250–3500 Hz): rules out thumps and hiss. */
+const BARGE_SPEECH_SHARE = 0.55;
+/** Ignore the mic this long after each sentence starts, while echo cancellation catches up. */
+const BARGE_GUARD_MS = 250;
+
+const isIOS = () => {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+};
 
 /** How long a pause in speech ends the turn. */
 const SILENCE_MS = 900;
@@ -109,6 +155,10 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   // recording mode: the mic stays open for the whole voice session (no tap needed between turns)
   const mic = useRef<Mic | null>(null);
   const recording = useRef<{ end: (how: "keep" | "empty" | "cancel") => void } | null>(null);
+  const cutCount = useRef(0); // goes up every time she is cut off
+  const voiceSession = useRef(false); // listening has started and stopAll hasn't ended it
+  const barge = useRef<number | null>(null); // the barge-in watcher's timer
+  const clipStartedAt = useRef(0);
 
   useEffect(() => setSupported(nativeOk() || canRecord()), []);
 
@@ -169,6 +219,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
       if (!synth || c.abort?.signal.aborted) return done();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = "en-US";
+      u.onstart = () => c.start(estimateMs(text));
       u.onend = u.onerror = () => done();
       release.current = () => {
         synth.cancel();
@@ -177,37 +228,142 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
       synth.speak(u);
     });
 
+  /** The mic, opened with echo cancellation (shared with recording mode). Needs an earlier tap. */
+  const openMic = async (): Promise<Mic> => {
+    if (mic.current && mic.current.stream.active && mic.current.ctx.state !== "closed") return mic.current;
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = mic.current?.ctx && mic.current.ctx.state !== "closed" ? mic.current.ctx : new AC();
+    ctx.resume().catch(() => {});
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    mic.current = { stream, ctx, analyser };
+    return mic.current;
+  };
+
+  const stopBargeIn = () => {
+    if (barge.current != null) window.clearInterval(barge.current);
+    barge.current = null;
+  };
+
+  /**
+   * While Nora talks, cut her off only when it's clearly the member talking: speech-shaped sound,
+   * well above the echo of her own voice, held for BARGE_MS. Then listen to what they're saying.
+   */
+  const watchBargeIn = () => {
+    if (barge.current != null || isIOS() || !voiceSession.current || !canRecord()) return;
+    barge.current = -1; // opening
+    openMic().then(
+      (m) => {
+        if (barge.current !== -1 || !running.current) return void (barge.current === -1 && (barge.current = null));
+        const wave = new Float32Array(m.analyser.fftSize);
+        const freq = new Float32Array(m.analyser.frequencyBinCount);
+        const hz = m.ctx.sampleRate / m.analyser.fftSize;
+        const lo = Math.floor(250 / hz);
+        const hi = Math.ceil(3500 / hz);
+        const echo: number[] = []; // recent mic levels that weren't the member: her echo plus the room
+        let loud = 0; // ms of member-like sound in a row
+        let quiet = 0;
+        let peak = 0;
+        const debugOn = typeof location !== "undefined" && location.search.includes("voicedebug");
+        let lastDebug = 0;
+        barge.current = window.setInterval(() => {
+          if (!running.current) return stopBargeIn();
+          const now = Date.now();
+          m.analyser.getFloatTimeDomainData(wave);
+          let sum = 0;
+          for (let i = 0; i < wave.length; i++) sum += wave[i] * wave[i];
+          const rms = Math.sqrt(sum / wave.length);
+          m.analyser.getFloatFrequencyData(freq);
+          let all = 0;
+          let band = 0;
+          for (let i = 1; i < freq.length; i++) {
+            const p = Math.pow(10, freq[i] / 10);
+            all += p;
+            if (i >= lo && i <= hi) band += p;
+          }
+          const share = all > 0 ? band / all : 0;
+          const sorted = [...echo].sort((a, b) => a - b);
+          const echoLevel = sorted.length ? sorted[Math.floor(sorted.length * 0.9)] : 0.01;
+          const bar = Math.max(BARGE_MIN_RMS, echoLevel * BARGE_OVER_ECHO);
+          if (debugOn && now - lastDebug > 400) {
+            lastDebug = now;
+            setDebug(`barge · mic ${rms.toFixed(3)} · bar ${bar.toFixed(3)} · speech ${(share * 100) | 0}% · peak ${peak.toFixed(3)}`);
+          }
+          if (now - clipStartedAt.current < BARGE_GUARD_MS) return;
+          if (rms > bar && share > BARGE_SPEECH_SHARE) {
+            loud += 50;
+            quiet = 0;
+            peak = Math.max(peak, rms);
+          } else {
+            echo.push(rms);
+            if (echo.length > 30) echo.shift(); // the last 1.5 s
+            quiet += 50;
+            if (quiet > 150) loud = 0; // a word's gaps are fine, a real pause starts over
+          }
+          if (loud >= BARGE_MS) {
+            stopBargeIn();
+            setDebug(`barge-in · mic ${peak.toFixed(3)} over ${bar.toFixed(3)} · speech ${(share * 100) | 0}%`);
+            empty.current = 0;
+            listenRef.current(false); // stops her and listens
+          }
+        }, 50);
+      },
+      () => {
+        barge.current = null; // no mic: tapping still interrupts
+      },
+    );
+  };
+
   const run = useCallback(async () => {
     if (running.current) return;
     running.current = true;
     while (queue.current.length) {
       const c = queue.current[0];
-      prep(c);
-      prep(queue.current[1]); // stay two sentences ahead
+      prep(queue.current[1]); // fetch the next two while this one plays
       prep(queue.current[2]);
       setState("speaking");
-      const blob = await c.audio;
-      if (queue.current[0] !== c) continue; // cut off while loading
-      let played = false;
-      if (blob) {
-        const url = URL.createObjectURL(blob);
-        const el = getPlayer();
-        el.src = url;
-        played = await new Promise<boolean>((done) => {
-          release.current = () => done(true);
-          el.onended = () => done(true);
-          el.onerror = () => done(false);
-          el.play().catch(() => done(false));
-        });
-        URL.revokeObjectURL(url);
+      // Fetched ahead and ready: play that. Otherwise stream it, so she starts on the first bytes.
+      let src = "";
+      let blob = false;
+      if (c.audio) {
+        const ready = await Promise.race([c.audio, sleep(150).then(() => undefined)]);
+        if (queue.current[0] !== c) continue; // cut off while loading
+        if (ready) {
+          src = URL.createObjectURL(ready);
+          blob = true;
+        } else c.abort?.abort();
       }
+      if (!src) src = ttsUrl(c.text);
+      const el = getPlayer();
+      el.src = src;
+      const played = await new Promise<boolean>((done) => {
+        let began = false;
+        release.current = () => done(true);
+        el.onplaying = () => {
+          if (began) return;
+          began = true;
+          clipStartedAt.current = Date.now();
+          c.start(Number.isFinite(el.duration) && el.duration > 0 ? el.duration * 1000 : estimateMs(c.text));
+          watchBargeIn();
+        };
+        el.onended = () => done(true);
+        el.onerror = () => done(began);
+        el.play().catch(() => done(false));
+      });
+      el.onplaying = el.onended = el.onerror = null;
+      if (blob) URL.revokeObjectURL(src);
       if (!played && queue.current[0] === c) await speakFallback(c.text, c);
       release.current = null;
+      c.end();
       if (queue.current[0] === c) queue.current.shift();
     }
     running.current = false;
+    stopBargeIn();
     setState((s) => (s === "speaking" ? "idle" : s));
     waiters.current.splice(0).forEach((f) => f());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers only touch refs
   }, []);
 
   const stopListening = useCallback(() => {
@@ -220,7 +376,12 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   }, []);
 
   const stopSpeaking = useCallback(() => {
-    for (const c of queue.current) c.abort?.abort();
+    if (running.current || queue.current.length) cutCount.current++;
+    stopBargeIn();
+    for (const c of queue.current) {
+      c.abort?.abort();
+      c.end();
+    }
     queue.current = [];
     // leave the tap's silent unlock clip alone so iOS keeps the element blessed
     if (player.current && player.current.src !== SILENT_WAV) player.current.pause();
@@ -470,7 +631,11 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
 
   /** Listen for one thing said, with whichever way this browser supports. */
   const listen = useCallback(
-    (fromTap = false) => (nativeOk() ? listenNative(fromTap) : canRecord() ? listenRecorded(fromTap) : undefined),
+    (fromTap = false) => {
+      voiceSession.current = true;
+      if (nativeOk()) listenNative(fromTap);
+      else if (canRecord()) listenRecorded(fromTap);
+    },
     [listenNative, listenRecorded],
   );
   const listenRef = useRef(listen);
@@ -478,12 +643,18 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
 
   /** Queue one sentence; it plays after the ones before it. */
   const say = useCallback(
-    (text: string) => {
-      const t = text.trim();
-      if (!t) return;
-      queue.current.push({ text: t });
-      if (queue.current.length <= 3) prep(queue.current[queue.current.length - 1]);
+    (text: string): Spoken => {
+      const c = clip(text.trim());
+      if (!c.text) {
+        c.end();
+        return c;
+      }
+      queue.current.push(c);
+      // the first one streams when it plays; fetch the next two ahead while it does
+      const n = queue.current.length;
+      if (n >= 2 && n <= 3) prep(c);
       run();
+      return c;
     },
     [run],
   );
@@ -495,6 +666,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   );
 
   const stopAll = useCallback(() => {
+    voiceSession.current = false;
     stopListening();
     stopSpeaking();
     closeMic(); // voice mode is over: let go of the microphone
@@ -504,14 +676,19 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
 
   useEffect(() => stopAll, [stopAll]);
 
-  return { supported, state, notice, debug, explain, listen, stopListening, say, stopSpeaking, finished, stopAll, unlock };
+  /** Times she has been cut off so far: compare before and after to tell whether a reply was interrupted. */
+  const cuts = useCallback(() => cutCount.current, []);
+  /** Listening right now (the browser's recognizer or a recording)? */
+  const isListening = useCallback(() => !!rec.current || !!recording.current, []);
+
+  return { supported, state, notice, debug, explain, listen, stopListening, say, stopSpeaking, finished, stopAll, unlock, cuts, isListening };
 }
 
 /**
  * Cuts streamed text into speakable sentences. Feed it deltas with push(); it hands back
  * each sentence as soon as it ends (". ", "! ", "? "), and flush() returns the remainder.
  */
-export function sentenceSplitter() {
+export function sentenceSplitter({ keepSpace = false } = {}) {
   let buf = "";
   return {
     push(delta: string): string[] {
@@ -520,7 +697,7 @@ export function sentenceSplitter() {
       // a sentence ends at . ! ? (optionally followed by a quote) and then whitespace; "3.5 g" never matches
       let m: RegExpMatchArray | null;
       while ((m = buf.match(/^([\s\S]*?[.!?…]["”’)]?)\s+/))) {
-        out.push(m[1]);
+        out.push(keepSpace ? m[0] : m[1]); // keepSpace: with the spacing after it, to show as written
         buf = buf.slice(m[0].length);
       }
       return out;
