@@ -3,63 +3,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /*
- * Voice mode for Nora.
- * Listening: the browser's own speech recognition where it works (Chrome, Edge, Safari on Mac, iPad
- * and iPhone). Elsewhere (Chrome, Firefox and Edge on iPad and iPhone, Firefox on desktop) the page
- * records what was said and /api/nora/stt transcribes it (Deepgram, or OpenAI).
- * Speaking: /api/nora/tts (Deepgram, or the agent's Emily voice); the browser's own voice
- * (speechSynthesis) fills in if that fails. The first sentence streams so she starts talking on the
- * first bytes; the ones after it are fetched ahead while she speaks.
+ * Voice mode for Nora. Deepgram only, no other voices or transcribers:
+ * Listening: the page records what was said and /api/nora/stt has Deepgram transcribe it. A turn
+ *   ends after a pause (PAUSE_MS, long enough to take a breath mid-thought).
+ * Speaking: /api/nora/tts, Deepgram's Sienna voice. The first sentence streams so she starts on the
+ *   first bytes; the next ones are fetched ahead while she speaks. A sentence that fails is tried
+ *   once more, then skipped (its words still show in the chat).
+ * Loudness: her voice plays through gain + compressor + limiter, so it's louder and every sentence is
+ *   the same level. On iPad/iPhone (where that chain could silence her) the mic is let go while she
+ *   talks instead, since an open mic there turns playback down.
  * Interrupting: while she talks, the mic listens for the member (barge-in, see watchBargeIn). Only
- * sustained, speech-shaped sound clearly above her own echo cuts her off; a cough or her own voice
- * leaking back from the speakers shouldn't. Not on iPad/iPhone: opening the mic during playback
- * there turns the speaker down and stops Safari's recognizer, so a tap on the mic still does it.
+ *   sustained, speech-shaped sound clearly above her own echo cuts her off. Not on iPad/iPhone; the
+ *   hand button does it there.
  *
- * What makes it hold up over a whole conversation, not just one question:
+ * What makes it hold up over a whole conversation:
  *  - unlock() runs inside the member's first tap on the page (opening the chat), never the mic tap.
  *    iPad and iPhone Safari only let a page play sound it started from a tap, so one audio element
- *    is "blessed" there and reused for every sentence. Doing it on the mic tap would start audio at
- *    the same moment as the mic, and iOS then ends recognition within a second.
- *  - Recognition runs in continuous mode: iOS Safari otherwise gives up after a short pause. The
- *    silence timer below decides when the member has finished.
- *  - Listening ends after a short silence even if the browser never marks a result final (iOS
- *    Safari often doesn't, and then never ends on its own).
- *  - A listen that hears nothing (silence, "no-speech") quietly starts again, a few times.
- *  - When the browser refuses to listen without a fresh tap (iOS between turns), or after a long
- *    silence, the state becomes "paused" and the mic asks for a tap instead of going dead.
- *  - Errors are reported in plain words (mic blocked, no voice service in this browser).
+ *    is "blessed" there and reused for every sentence.
+ *  - A listen that hears nothing quietly starts again, a few times; after a long silence, or when
+ *    the browser wants a fresh tap, the state becomes "paused" and the chat asks for a tap.
+ *  - Errors are reported in plain words (mic blocked, no microphone).
  */
 
-type Recognition = {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
-  onend: (() => void) | null;
-  onerror: ((e: { error: string }) => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-};
-type RecognitionCtor = new () => Recognition;
-
-function recognitionCtor(): RecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
-/** iPad/iPhone browsers other than Safari (Chrome, Firefox, Edge…): Apple keeps speech recognition to Safari. */
-function iosOtherBrowser() {
-  if (typeof navigator === "undefined") return false;
-  const ua = navigator.userAgent;
-  const ios = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-  return ios && /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua);
-}
-
-/** The browser's own recognizer, where it actually works. */
-const nativeOk = () => !!recognitionCtor() && !iosOtherBrowser();
-/** Recording plus server transcription, for everywhere else. */
+/** Recording plus Deepgram transcription: the only way Nora listens. */
 const canRecord = () =>
   typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof window !== "undefined" && typeof window.MediaRecorder !== "undefined";
 
@@ -95,7 +61,7 @@ function clip(text: string): Clip {
 }
 
 const ttsUrl = (text: string) => `/api/nora/tts?text=${encodeURIComponent(text)}`;
-/** About how long a sentence takes to say, when the audio can't tell us (streamed or fallback voice). */
+/** About how long a sentence takes to say, when the audio can't tell us yet (streamed). */
 const estimateMs = (text: string) => Math.max(600, text.length * 55);
 
 /** Barge-in: how long the member must keep talking over Nora before she stops. */
@@ -115,8 +81,14 @@ const isIOS = () => {
   return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 };
 
-/** How long a pause in speech ends the turn. */
-const SILENCE_MS = 900;
+/**
+ * How long a pause ends the member's turn. Long enough to take a breath and keep going; raise it if
+ * people still get cut off mid-thought. Setting: NEXT_PUBLIC_NORA_PAUSE_MS (default 1800).
+ */
+const PAUSE_MS = Number(process.env.NEXT_PUBLIC_NORA_PAUSE_MS) || 1800;
+
+/** Nora's voice goes through gain, compression and a limiter: louder, and even from sentence to sentence. */
+const BOOST = { pre: 2, threshold: -20, ratio: 4, post: 1.3, limit: -3 };
 /** How long to wait for any speech before trying again. */
 const NOTHING_MS = 8000;
 /** Empty listens in a row before pausing (about half a minute of silence). */
@@ -126,19 +98,15 @@ const MAX_EMPTY = 3;
 const SILENT_WAV =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQQAAACAgICA";
 
-const ERRORS: Record<string, string> = {
+const ERRORS = {
   "not-allowed": "The microphone is blocked. Allow it for this site in your browser settings, then tap the mic.",
-  "service-not-allowed": "This browser doesn't allow voice input here. Try Safari or Chrome.",
   "audio-capture": "No microphone was found.",
-  network: "This browser can't reach its speech service. Try Safari or Chrome.",
-  "language-not-supported": "Voice input isn't available in English on this device.",
 };
 
 export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => void; onFinal: (text: string) => void }) {
   const [supported, setSupported] = useState(false);
   const [state, setState] = useState<VoiceState>("idle");
   const [notice, setNotice] = useState("");
-  const rec = useRef<Recognition | null>(null);
   const queue = useRef<Clip[]>([]);
   const running = useRef(false);
   const release = useRef<(() => void) | null>(null); // ends the clip that is playing now
@@ -146,9 +114,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   const cb = useRef({ onInterim, onFinal });
   cb.current = { onInterim, onFinal };
   const player = useRef<HTMLAudioElement | null>(null); // one element plays every sentence
-  const heard = useRef(false); // recognition has worked at least once in this page
   const empty = useRef(0); // empty listens in a row
-  const synthUnlocked = useRef(false);
   const [debug, setDebug] = useState(""); // last recognition outcome, shown with ?voicedebug
   const timers = useRef<number[]>([]);
 
@@ -159,8 +125,9 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   const voiceSession = useRef(false); // listening has started and stopAll hasn't ended it
   const barge = useRef<number | null>(null); // the barge-in watcher's timer
   const clipStartedAt = useRef(0);
+  const boost = useRef<AudioContext | null>(null); // the loudness chain her voice plays through
 
-  useEffect(() => setSupported(nativeOk() || canRecord()), []);
+  useEffect(() => setSupported(canRecord()), []);
 
   /** Tapping the mic where voice can't work: say why instead of doing nothing. */
   const explain = useCallback(() => setNotice(NO_VOICE), []);
@@ -186,20 +153,53 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
     return player.current;
   };
 
+  /**
+   * Runs her voice through gain + compressor + limiter (about 5.5 dB louder, no clipping, no quiet
+   * sentences). Set up inside a tap, and only once the audio context is running: after this the
+   * element plays only through it. Not on iPad/iPhone, where it would risk silencing her.
+   */
+  const boostPlayer = (el: HTMLAudioElement) => {
+    if (boost.current || isIOS()) return;
+    try {
+      const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AC();
+      boost.current = ctx;
+      ctx.resume().then(
+        () => {
+          if (ctx.state !== "running") return void (boost.current = null);
+          const pre = ctx.createGain();
+          pre.gain.value = BOOST.pre;
+          const comp = ctx.createDynamicsCompressor();
+          comp.threshold.value = BOOST.threshold;
+          comp.knee.value = 10;
+          comp.ratio.value = BOOST.ratio;
+          comp.attack.value = 0.003;
+          comp.release.value = 0.25;
+          const post = ctx.createGain();
+          post.gain.value = BOOST.post;
+          const limiter = ctx.createDynamicsCompressor();
+          limiter.threshold.value = BOOST.limit;
+          limiter.knee.value = 0;
+          limiter.ratio.value = 20;
+          limiter.attack.value = 0.001;
+          limiter.release.value = 0.1;
+          ctx.createMediaElementSource(el).connect(pre).connect(comp).connect(post).connect(limiter).connect(ctx.destination);
+        },
+        () => (boost.current = null),
+      );
+    } catch {
+      boost.current = null;
+    }
+  };
+
   /** Call inside the member's tap: lets later sentences play on iPad and iPhone. */
   const unlock = useCallback(() => {
     const el = getPlayer();
+    boostPlayer(el);
     if (!el.dataset.unlocked) {
       el.src = SILENT_WAV;
       el.play().then(() => (el.dataset.unlocked = "1")).catch(() => {});
     }
-    try {
-      // the fallback voice needs the same blessing
-      if (!synthUnlocked.current && window.speechSynthesis && !window.speechSynthesis.speaking) {
-        synthUnlocked.current = true;
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(""));
-      }
-    } catch {}
   }, []);
 
   // Each sentence is fetched whole as soon as it is queued next.
@@ -211,22 +211,6 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
       .then((b) => (b && b.size > 0 ? b : null))
       .catch(() => null);
   };
-
-  /** The browser's own voice, when the neural one couldn't be fetched or played. */
-  const speakFallback = (text: string, c: Clip) =>
-    new Promise<void>((done) => {
-      const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
-      if (!synth || c.abort?.signal.aborted) return done();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = "en-US";
-      u.onstart = () => c.start(estimateMs(text));
-      u.onend = u.onerror = () => done();
-      release.current = () => {
-        synth.cancel();
-        done();
-      };
-      synth.speak(u);
-    });
 
   /** The mic, opened with echo cancellation (shared with recording mode). Needs an earlier tap. */
   const openMic = async (): Promise<Mic> => {
@@ -319,6 +303,8 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   const run = useCallback(async () => {
     if (running.current) return;
     running.current = true;
+    // iPad/iPhone turn playback down while a mic is open: let go of it until she's done (listen reopens it)
+    if (isIOS()) mic.current?.stream.getTracks().forEach((t) => t.stop());
     while (queue.current.length) {
       const c = queue.current[0];
       prep(queue.current[1]); // fetch the next two while this one plays
@@ -337,8 +323,9 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
       }
       if (!src) src = ttsUrl(c.text);
       const el = getPlayer();
-      el.src = src;
-      const played = await new Promise<boolean>((done) => {
+      if (boost.current && boost.current.state !== "running") await boost.current.resume().catch(() => {});
+      const play = (from: string) => new Promise<boolean>((done) => {
+        el.src = from;
         let began = false;
         release.current = () => done(true);
         el.onplaying = () => {
@@ -352,9 +339,18 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
         el.onerror = () => done(began);
         el.play().catch(() => done(false));
       });
+      let played = await play(src);
+      // A hiccup on the stream: try once more, then skip the sentence (its words still show).
+      if (!played && queue.current[0] === c && !blob) {
+        const again = await fetch(ttsUrl(c.text)).then((r) => (r.ok ? r.blob() : null)).catch(() => null);
+        if (again && again.size > 0 && queue.current[0] === c) {
+          const url = URL.createObjectURL(again);
+          played = await play(url);
+          URL.revokeObjectURL(url);
+        }
+      }
       el.onplaying = el.onended = el.onerror = null;
       if (blob) URL.revokeObjectURL(src);
-      if (!played && queue.current[0] === c) await speakFallback(c.text, c);
       release.current = null;
       c.end();
       if (queue.current[0] === c) queue.current.shift();
@@ -369,9 +365,6 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   const stopListening = useCallback(() => {
     clearTimers();
     recording.current?.end("cancel");
-    const r = rec.current;
-    rec.current = null;
-    r?.abort();
     setState((s) => (s === "listening" || s === "paused" ? "idle" : s));
   }, []);
 
@@ -385,9 +378,6 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
     queue.current = [];
     // leave the tap's silent unlock clip alone so iOS keeps the element blessed
     if (player.current && player.current.src !== SILENT_WAV) player.current.pause();
-    try {
-      window.speechSynthesis?.cancel();
-    } catch {}
     release.current?.();
   }, []);
 
@@ -479,7 +469,6 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
                 const said = (body.text ?? "").trim();
                 cb.current.onInterim("");
                 if (!said) return nothingHeard();
-                heard.current = true;
                 empty.current = 0;
                 setState("idle");
                 cb.current.onFinal(said);
@@ -509,7 +498,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
             } else if (!spoke) {
               floor = floor * 0.9 + rms * 0.1;
             }
-            if (spoke && now - lastLoud > SILENCE_MS) end("keep");
+            if (spoke && now - lastLoud > PAUSE_MS) end("keep");
             else if (!spoke && now - started > NOTHING_MS) end("empty");
             else if (now - started > MAX_CLIP_MS) end("keep");
           }, 50);
@@ -529,114 +518,13 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
     [stopSpeaking],
   );
 
-  const listenNative = useCallback(
-    (fromTap = false) => {
-      const Ctor = recognitionCtor();
-      if (!Ctor) return;
-      if (fromTap) empty.current = 0; // no audio here: see unlock()
-      stopSpeaking();
-      clearTimers();
-      const old = rec.current;
-      rec.current = null;
-      old?.abort();
-      setNotice("");
-
-      const r = new Ctor();
-      r.lang = "en-US";
-      r.interimResults = true;
-      r.continuous = true; // iOS ends a non-continuous listen after a short pause
-      let final = "";
-      let interim = "";
-      let error = "";
-      let ended = false;
-      const began = Date.now();
-
-      const later = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
-
-      const finish = () => {
-        if (ended) return;
-        ended = true;
-        clearTimers();
-        if (rec.current !== r) return; // replaced or stopped
-        rec.current = null;
-        const said = (final + " " + interim).replace(/\s+/g, " ").trim();
-        setDebug(`${fromTap ? "tap" : "auto"} · ${Date.now() - began}ms · ${error || "no error"} · ${said ? "heard" : "nothing"}`);
-        if (said) {
-          heard.current = true;
-          empty.current = 0;
-          setState("idle");
-          cb.current.onFinal(said);
-          return;
-        }
-        // "not-allowed" on a restart Nora made by herself means "needs a tap" (iOS), not a blocked mic
-        if (error && ERRORS[error] && !(error === "not-allowed" && (heard.current || !fromTap))) {
-          setNotice(ERRORS[error]);
-          setState("paused");
-          return;
-        }
-        // Refused without a fresh tap (iOS between turns), or silence for too long: wait for a tap.
-        if (error === "not-allowed" || ++empty.current >= MAX_EMPTY) {
-          setState("paused");
-          return;
-        }
-        // heard nothing: listen again
-        setState("listening");
-        later(250, () => {
-          if (!rec.current) listenRef.current(false);
-        });
-      };
-
-      // stop() makes the browser hand over what it has; if it never says it ended, finish anyway
-      const wrapUp = () => {
-        try {
-          r.stop();
-        } catch {}
-        later(1200, () => {
-          try {
-            r.abort();
-          } catch {}
-          finish();
-        });
-      };
-
-      r.onresult = (e) => {
-        let live = "";
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          const res = e.results[i];
-          if (res.isFinal) final += res[0].transcript;
-          else live += res[0].transcript;
-        }
-        interim = live;
-        cb.current.onInterim((final + " " + interim).replace(/\s+/g, " ").trim());
-        clearTimers();
-        later(SILENCE_MS, wrapUp);
-      };
-      r.onerror = (e) => {
-        error = e.error;
-      };
-      r.onend = finish;
-
-      rec.current = r;
-      setState("listening");
-      later(NOTHING_MS, wrapUp);
-      try {
-        r.start();
-      } catch {
-        error = "not-allowed";
-        finish();
-      }
-    },
-    [stopSpeaking],
-  );
-
-  /** Listen for one thing said, with whichever way this browser supports. */
+  /** Listen for one thing said (recorded, transcribed by Deepgram). */
   const listen = useCallback(
     (fromTap = false) => {
       voiceSession.current = true;
-      if (nativeOk()) listenNative(fromTap);
-      else if (canRecord()) listenRecorded(fromTap);
+      if (canRecord()) listenRecorded(fromTap);
     },
-    [listenNative, listenRecorded],
+    [listenRecorded],
   );
   const listenRef = useRef(listen);
   listenRef.current = listen;
@@ -678,8 +566,8 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
 
   /** Times she has been cut off so far: compare before and after to tell whether a reply was interrupted. */
   const cuts = useCallback(() => cutCount.current, []);
-  /** Listening right now (the browser's recognizer or a recording)? */
-  const isListening = useCallback(() => !!rec.current || !!recording.current, []);
+  /** Listening right now? */
+  const isListening = useCallback(() => !!recording.current, []);
   /** Talking (or about to, with sentences queued) right now? Read from refs, so it's never a render behind. */
   const isSpeaking = useCallback(() => running.current || queue.current.length > 0, []);
 
