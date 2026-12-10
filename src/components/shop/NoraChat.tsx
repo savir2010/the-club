@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowUp, Check, Mic, Minus, RotateCcw } from "lucide-react";
+import { ArrowUp, Check, Hand, Mic, Minus, RotateCcw } from "lucide-react";
 import { CallRepButton } from "@/components/CallRepButton";
 import { sentenceSplitter, useVoice, type Spoken } from "./voice";
 import { PERSONA, bundleFor, byId, money } from "@/lib/data";
@@ -387,16 +387,30 @@ export function NoraChat() {
     voice.stopAll();
     setDraft("");
   };
-  /** The header mic: turn voice on, cut Nora off while she talks, listen again after a silence, or turn voice off. */
+  /**
+   * Two separate buttons, so a tap always means one thing however fast they come:
+   * the mic by the message box turns voice mode on and off; the hand in the header cuts Nora off.
+   */
   const toggleVoice = () => {
     if (!voice.supported) return voice.explain();
     // no voice.unlock() here: audio starting with the mic makes iOS stop listening (see voice.ts)
-    if (voice.state === "speaking") return voice.listen(true); // cut her off and listen
-    if (voiceMode && (voice.state === "idle" || voice.state === "paused") && !busy) return voice.listen(true); // waiting for a tap: listen again
-    if (voiceMode) return voiceOff();
+    if (voiceOn.current) return voiceOff();
     voiceOn.current = true;
     setVoiceMode(true);
     if (!busy) voice.listen(true);
+  };
+  const lastInterrupt = useRef(0);
+  /** Stop Nora mid-sentence and listen. Does nothing unless she is actually talking; repeat taps are ignored. */
+  const interrupt = () => {
+    const now = Date.now();
+    if (now - lastInterrupt.current < 800) return;
+    if (!voiceOn.current || !voice.isSpeaking() || voice.isListening()) return;
+    lastInterrupt.current = now;
+    voice.listen(true);
+  };
+  /** "Tap to keep talking", after a long silence or when iOS wants a fresh tap. */
+  const resumeListening = () => {
+    if (voiceOn.current && !busy && !voice.isListening()) voice.listen(true);
   };
   // The first tap anywhere (opening the chat, usually) lets Nora's voice play later on iOS.
   // Taps that start the mic are skipped: audio starting with the mic stops it on iOS.
@@ -445,19 +459,8 @@ export function NoraChat() {
     }
   }, [chatOpen, busy, greeting]);
 
-  const micLabel = !voice.supported
-    ? "Voice isn't available in this browser"
-    : voice.state === "speaking"
-      ? "Interrupt Nora"
-      : voice.state === "paused"
-        ? "Tap to talk"
-      : voice.state === "listening"
-        ? "Turn voice off"
-        : voiceMode && !busy
-          ? "Listen again"
-          : voiceMode
-            ? "Turn voice off"
-            : "Talk by voice";
+  const micLabel = !voice.supported ? "Voice isn't available in this browser" : voiceMode ? "Turn voice off" : "Talk by voice";
+  const canInterrupt = voiceMode && voice.state === "speaking";
   const last = msgs[msgs.length - 1];
   const thinking = busy && last?.from === "nora" && last.parts.length === 0;
 
@@ -515,18 +518,18 @@ export function NoraChat() {
               <button className="icon-btn" onClick={reset} aria-label="New conversation" title="New conversation">
                 <RotateCcw size={16} strokeWidth={1.6} />
               </button>
-              <button
-                className={`icon-btn relative ${voiceMode ? "bg-[var(--color-brass)] text-[var(--color-on-brass)] hover:bg-[var(--color-brass-hi)] hover:text-[var(--color-on-brass)]" : ""} ${voice.supported ? "" : "opacity-45"}`}
-                onClick={toggleVoice}
-                data-voice-mic
-                aria-disabled={!voice.supported}
-                aria-pressed={voiceMode}
-                aria-label={micLabel}
-                title={micLabel}
-              >
-                {voice.state === "listening" && <span className="voice-ring pointer-events-none absolute inset-0 rounded-[inherit]" aria-hidden />}
-                <Mic size={17} strokeWidth={1.5} />
-              </button>
+              {voiceMode && (
+                <button
+                  className={`icon-btn ${canInterrupt ? "text-[var(--color-clay)]" : "opacity-40"}`}
+                  onClick={interrupt}
+                  data-voice-mic
+                  aria-disabled={!canInterrupt}
+                  aria-label={`Interrupt ${PERSONA.name}`}
+                  title={canInterrupt ? `Interrupt ${PERSONA.name}` : `${PERSONA.name} isn't talking`}
+                >
+                  <Hand size={17} strokeWidth={1.6} />
+                </button>
+              )}
               <button className="icon-btn" onClick={() => setChatOpen(false)} aria-label="Minimize chat" autoFocus>
                 <Minus size={18} />
               </button>
@@ -587,7 +590,7 @@ export function NoraChat() {
             {voiceMode && !busy && voice.state === "paused" && (
               <button
                 type="button"
-                onClick={toggleVoice}
+                onClick={resumeListening}
                 data-voice-resume
                 data-voice-mic
                 className="mb-3 flex w-full items-center justify-center gap-2.5 border border-[var(--color-brass)] bg-[var(--color-brass)]/10 py-2.5 text-[14px] font-medium"
@@ -641,6 +644,19 @@ export function NoraChat() {
                 placeholder={voice.state === "listening" ? "Listening… just start talking" : busy ? `${PERSONA.name} is on it…` : `Tell ${PERSONA.name} what you're after…`}
                 className="field min-h-[46px] resize-none py-3 text-[15px] leading-snug"
               />
+              <button
+                type="button"
+                className={`btn btn-outline relative size-[46px] shrink-0 p-0 ${voiceMode ? "border-[var(--color-brass)] bg-[var(--color-brass)] text-[var(--color-on-brass)]" : ""} ${voice.supported ? "" : "opacity-45"}`}
+                onClick={toggleVoice}
+                data-voice-mic
+                aria-disabled={!voice.supported}
+                aria-pressed={voiceMode}
+                aria-label={micLabel}
+                title={micLabel}
+              >
+                {voice.state === "listening" && <span className="voice-ring pointer-events-none absolute inset-0 rounded-[inherit]" aria-hidden />}
+                <Mic size={18} strokeWidth={1.6} />
+              </button>
               <button ref={sendBtn} className="btn btn-primary size-[46px] shrink-0 p-0" aria-label="Send message" disabled={busy || !draft.trim()}>
                 <ArrowUp size={19} />
               </button>

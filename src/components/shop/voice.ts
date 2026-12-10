@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * Voice mode for Nora.
  * Listening: the browser's own speech recognition where it works (Chrome, Edge, Safari on Mac, iPad
  * and iPhone). Elsewhere (Chrome, Firefox and Edge on iPad and iPhone, Firefox on desktop) the page
- * records what was said and /api/nora/stt transcribes it (OpenAI).
+ * records what was said and /api/nora/stt transcribes it (Deepgram, or OpenAI).
  * Speaking: /api/nora/tts (Deepgram, or the agent's Emily voice); the browser's own voice
  * (speechSynthesis) fills in if that fails. The first sentence streams so she starts talking on the
  * first bytes; the ones after it are fetched ahead while she speaks.
@@ -680,8 +680,10 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   const cuts = useCallback(() => cutCount.current, []);
   /** Listening right now (the browser's recognizer or a recording)? */
   const isListening = useCallback(() => !!rec.current || !!recording.current, []);
+  /** Talking (or about to, with sentences queued) right now? Read from refs, so it's never a render behind. */
+  const isSpeaking = useCallback(() => running.current || queue.current.length > 0, []);
 
-  return { supported, state, notice, debug, explain, listen, stopListening, say, stopSpeaking, finished, stopAll, unlock, cuts, isListening };
+  return { supported, state, notice, debug, explain, listen, stopListening, say, stopSpeaking, finished, stopAll, unlock, cuts, isListening, isSpeaking };
 }
 
 /**
