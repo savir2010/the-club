@@ -60,7 +60,34 @@ function clip(text: string): Clip {
   return { text, started, ended, start, end: () => (start(0), end()) };
 }
 
-const ttsUrl = (text: string) => `/api/nora/tts?text=${encodeURIComponent(text)}`;
+/** What gets read aloud: the words as shown, minus markdown marks and symbols a voice would read literally. */
+export const speakable = (text: string) =>
+  text
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1") // [label](link) -> label
+    .replace(/https?:\/\/\S+/g, "the link")
+    .replace(/[*_`#>|~]+/g, " ")
+    .replace(/^\s*[-•]\s+/gm, "")
+    .replace(/\s*(→|->)\s*/g, ", then ")
+    .replace(/\s+/g, " ")
+    .trim();
+/** Longest piece sent to the voice at once (the server reads at most 800 characters). */
+const MAX_SPOKEN = 260;
+/** Splits a long sentence at commas, semicolons or spaces so every word is said, none cut off. */
+export function speechChunks(text: string): string[] {
+  const out: string[] = [];
+  let rest = text;
+  while (rest.length > MAX_SPOKEN) {
+    const head = rest.slice(0, MAX_SPOKEN);
+    let at = Math.max(head.lastIndexOf(", "), head.lastIndexOf("; "), head.lastIndexOf(": "));
+    if (at < MAX_SPOKEN / 3) at = head.lastIndexOf(" ");
+    if (at < 1) at = MAX_SPOKEN - 1;
+    out.push(rest.slice(0, at + 1));
+    rest = rest.slice(at + 1);
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+const ttsUrl = (text: string) => `/api/nora/tts?text=${encodeURIComponent(speakable(text))}`;
 /** About how long a sentence takes to say, when the audio can't tell us yet (streamed). */
 const estimateMs = (text: string) => Math.max(600, text.length * 55);
 
@@ -340,14 +367,16 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
         el.play().catch(() => done(false));
       });
       let played = await play(src);
-      // A hiccup on the stream: try once more, then skip the sentence (its words still show).
-      if (!played && queue.current[0] === c && !blob) {
+      // A hiccup: fetch the sentence whole and try again, up to three more times, so every line
+      // that shows in the chat is also said. Skipped only if the voice is really down.
+      for (let tries = 0; !played && tries < 3 && queue.current[0] === c; tries++) {
+        if (tries) await sleep(400 * tries);
         const again = await fetch(ttsUrl(c.text)).then((r) => (r.ok ? r.blob() : null)).catch(() => null);
-        if (again && again.size > 0 && queue.current[0] === c) {
-          const url = URL.createObjectURL(again);
-          played = await play(url);
-          URL.revokeObjectURL(url);
-        }
+        if (queue.current[0] !== c) break;
+        if (!again || again.size === 0) continue;
+        const url = URL.createObjectURL(again);
+        played = await play(url);
+        URL.revokeObjectURL(url);
       }
       el.onplaying = el.onended = el.onerror = null;
       if (blob) URL.revokeObjectURL(src);
@@ -533,7 +562,7 @@ export function useVoice({ onInterim, onFinal }: { onInterim: (text: string) => 
   const say = useCallback(
     (text: string): Spoken => {
       const c = clip(text.trim());
-      if (!c.text) {
+      if (!speakable(c.text)) {
         c.end();
         return c;
       }
@@ -586,8 +615,8 @@ export function sentenceSplitter({ keepSpace = false } = {}) {
       const out: string[] = [];
       // a sentence ends at . ! ? (optionally followed by a quote) and then whitespace; "3.5 g" never matches
       let m: RegExpMatchArray | null;
-      while ((m = buf.match(/^([\s\S]*?[.!?…]["”’)]?)\s+/))) {
-        out.push(keepSpace ? m[0] : m[1]); // keepSpace: with the spacing after it, to show as written
+      while ((m = buf.match(/^([\s\S]*?(?:[.!?…]["”’)]?\s+|\n+))/))) {
+        out.push(keepSpace ? m[0] : m[1].trimEnd()); // keepSpace: with the spacing after it, to show as written
         buf = buf.slice(m[0].length);
       }
       return out;

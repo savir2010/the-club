@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUp, Check, Hand, Mic, Minus, RotateCcw } from "lucide-react";
 import { CallRepButton } from "@/components/CallRepButton";
-import { sentenceSplitter, useVoice, type Spoken } from "./voice";
+import { sentenceSplitter, speechChunks, useVoice, type Spoken } from "./voice";
 import { PERSONA, bundleFor, byId, money } from "@/lib/data";
 import type { NoraEvent, Pick } from "@/lib/agent/events";
 import { NoraAvatar } from "@/components/brand";
@@ -227,11 +227,14 @@ export function NoraChat() {
         await sleep(STEP);
       }
     };
-    /** One sentence of a spoken reply: say it (unless the member cut her off) and type it along. */
+    /** One sentence of a spoken reply: say it (unless the member cut her off) and type it along.
+     * A long one goes in pieces so every word is said. */
     const sayLine = (t: string) => {
       if (!t.trim()) return;
-      const spoken = voice.cuts() === cutsBefore ? voice.say(t) : null;
-      later(() => (spoken ? typeAlong(t, spoken) : appendText(t)));
+      for (const piece of speechChunks(t)) {
+        const spoken = voice.cuts() === cutsBefore ? voice.say(piece) : null;
+        later(() => (spoken ? typeAlong(piece, spoken) : appendText(piece)));
+      }
     };
     const breakPara = () => {
       if (speak) sayLine(split.flush());
@@ -293,7 +296,12 @@ export function NoraChat() {
           break;
         case "error":
           breakPara();
-          show(() => patchNora((parts) => [...parts, { k: "text", text: e.message }]));
+          if (speak) {
+            // said aloud like everything else she shows
+            show(() => (newPara = true));
+            sayLine(e.message);
+            show(() => (newPara = true));
+          } else show(() => patchNora((parts) => [...parts, { k: "text", text: e.message }]));
           break;
       }
     };
